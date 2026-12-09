@@ -12,6 +12,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/version-1.8.2-blue" alt="Version 1.8.2" />
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20(Apple%20Silicon)-black?logo=apple" alt="macOS 14+" />
+  <img src="https://img.shields.io/badge/Windows-Coming%20Soon-0078D6" alt="Windows Coming Soon" />
   <img src="https://img.shields.io/badge/engine-Metal%20%2B%20Manifold%20v4-orange" alt="Metal + Manifold v4" />
   <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP%202025--03--26-purple" alt="MCP Server" />
 </p>
@@ -90,13 +91,16 @@
 
 ## Installation
 
-### Download `.DMG` (Recommended)
+### macOS — Download `.DMG` (Recommended)
 1. Download **`ezy3D-1.8.2-macOS-arm64.dmg`** from the [Releases](../../releases) page.
 2. Open the `.dmg` and drag **ezy3D.app** into **Applications**.
 3. If macOS Gatekeeper warns on first launch (unsigned indie build), right-click **ezy3D.app → Open**, or run:
    ```bash
    xattr -dr com.apple.quarantine /Applications/ezy3D.app
    ```
+
+### Windows (Coming Soon)
+> A **Windows version of ezy3D is on the way soon!** Star or watch this repository to get notified when the Windows release drops.
 
 ### Build from Source
 
