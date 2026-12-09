@@ -31,7 +31,7 @@
 ## Highlights
 
 ### Parametric & Direct 3D Modeling
-- **Starter Primitives & Live Handles**: Box, Rounded Box, Cylinder, Cone, Sphere, Tube, Torus, Polygon Prism, Wedge, and 3D Text — with live corner uniform resize, directional edge resize, and `Space`-click face orientation.
+- **Starter Primitives & Hold-`⌃` Live Resize**: Box, Rounded Box, Cylinder, Cone, Sphere, Tube, Torus, Polygon Prism, Wedge, and 3D Text — hold **`⌃ Control`** on any selected shape, hole, or bolt shaft to reveal and drag live 3D resize handles (uniform corner scale, directional edge resize, blind hole depth, or shaft stretch), plus `Space`-click face orientation.
 - **Non-Destructive Booleans & Unified Inspector**: Merge and subtract shapes without losing history. Selecting any merged object surfaces **all constituent sub-parts, holes, texts, sweet teeth, honeycombs, gears, threads, shells, and chamfers** directly in a single Properties Inspector — or right-click directly on a part in the 3D viewport to edit any merged sub-part in place.
 - **3D Text, SVG & STL Remixing**: Standalone 3D text or face-mapped Emboss, Engrave, and Cut-Through stamps; `.SVG` logo/outline 3D extrusion; and `.STL` drag-and-drop import with auto-grounding and full boolean remixing.
 - **Shells, Lids, Patterns & Cuts**: One-click Hollow/Shell + matching printable Lid, Linear & Circular Arrays (shapes & holes), Straight-Line Split Cut, Stick & Merge, Align/Distribute, and Mirror.
@@ -146,11 +146,12 @@ curl http://127.0.0.1:41932/health
 
 | Shortcut | Action |
 | :--- | :--- |
+| **Hold `⌃ Control` + Drag** | Show & drag live 3D resize handles on any selected shape, hole, or bolt shaft |
 | **`⌘ ⌘`** (Double-Tap Command) | Open / close Radial Quick Tool Ring |
 | **Right-Click** (on object) | Edit object or individual merged sub-parts in place |
 | **Right-Drag** / **Scroll** | Orbit camera / Zoom |
 | **`Space`** | Click any face to orient that face flat onto the print bed |
-| **`H`** / **`⌃`-Drag Hole** | Punch Hole / Live-resize selected hole |
+| **`H`** | Punch Hole tool (vertical & horizontal multi-object holes) |
 | **`T`** / **`Y`** / **`K`** | 3D Text / Honeycomb / Sweet Teeth |
 | **`R`** / **`M`** / **`G`** / **`S`** / **`C`** | Rotate / Stick & Merge / Hinge / Slide / Split Cut |
 | **`W`** / **`A`** / **`V`** / **`P`** | Morpho Sculpt / Assemblo / Test-Modelo / Print Prep |
