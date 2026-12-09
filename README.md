@@ -1,0 +1,161 @@
+<p align="center">
+  <img src="Resources/AppIcon.png" width="128" alt="ezy3D App Icon" />
+</p>
+
+<h1 align="center">ezy3D</h1>
+
+<p align="center">
+  <strong>Native macOS 3D CAD Studio Built for 3D Printing</strong><br />
+  Swift · SwiftUI · Metal · Manifold v4 Watertight Boolean Kernel · Live MCP Server
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/version-1.8.2-blue" alt="Version 1.8.2" />
+  <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20(Apple%20Silicon)-black?logo=apple" alt="macOS 14+" />
+  <img src="https://img.shields.io/badge/engine-Metal%20%2B%20Manifold%20v4-orange" alt="Metal + Manifold v4" />
+  <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP%202025--03--26-purple" alt="MCP Server" />
+</p>
+
+---
+
+{screenhere}
+<!-- Hero screenshot: full ezy3D studio workspace with a finished 3D-printable model on the build plate -->
+
+**ezy3D** is a fast, native macOS CAD studio designed from the ground up for makers and 3D printing. Instead of fighting complex industrial menus or broken meshes, every primitive, boolean, thread, gear, hinge, support, and brim in ezy3D runs on a vendored **Manifold v4** C++ geometry kernel — guaranteeing **100% watertight, slicer-ready `.STL` and `.3MF` exports** in a lightweight ~19 MB native app.
+
+---
+
+## Highlights
+
+### Parametric & Direct 3D Modeling
+- **Starter Primitives & Live Handles**: Box, Rounded Box, Cylinder, Cone, Sphere, Tube, Torus, Polygon Prism, Wedge, and 3D Text — with live corner uniform resize, directional edge resize, and `Space`-click face orientation.
+- **Non-Destructive Booleans & Unified Inspector**: Merge and subtract shapes without losing history. Selecting any merged object surfaces **all constituent sub-parts, holes, texts, sweet teeth, honeycombs, gears, threads, shells, and chamfers** directly in a single Properties Inspector — or right-click directly on a part in the 3D viewport to edit any merged sub-part in place.
+- **3D Text, SVG & STL Remixing**: Standalone 3D text or face-mapped Emboss, Engrave, and Cut-Through stamps; `.SVG` logo/outline 3D extrusion; and `.STL` drag-and-drop import with auto-grounding and full boolean remixing.
+- **Shells, Lids, Patterns & Cuts**: One-click Hollow/Shell + matching printable Lid, Linear & Circular Arrays (shapes & holes), Straight-Line Split Cut, Stick & Merge, Align/Distribute, and Mirror.
+
+{screenhere}
+<!-- Screenshot: Unified Merged Object Properties Inspector + Right-Click Sub-Part Context Menu -->
+
+### Mechanical & Functional 3D-Printing Tools
+- **Punch Hole & Fit Hole**: Vertical and horizontal multi-object holes (`⌃`-drag live hole resize) plus automatic clearance fitting (`Fit Hole`) so pegs, shafts, and inserts actually fit off the printer.
+- **Screwify (Bolts & Locking Nuts)**: Real helical ISO-style external & internal threads with printable clearance and matching locking nuts.
+- **Parametric Gears & Sweet Teeth**: Involute Spur, Helical, and Herringbone gears with automatic meshing mate generation, plus **Sweet Teeth** for zip-tie ratchets, linear gear racks, grip serrations, and square detents.
+- **Hinges, Interlocking Slides & Honeycomb**: Print-in-place Hinges, interlocking Dovetail/T-Slot Slides, and **Honeycomb** plastic-saver cutouts.
+- **Morpho Organic Sculpting**: Non-destructive twist, taper, bulge, bend, wave ripples, and live 3D clay sculpt brushes.
+- **Assemblo & Interactive Test-Modelo**: Smart magnetic assembly with alignment pins/magnets (`Assemblo`), exploded views, live interactive pull-tab/gear/hinge/slide animation, and exact 3D collision checking (`Test-Modelo`).
+
+{screenhere}
+<!-- Screenshot: Mechanical parts (Gears / Sweet Teeth / Test-Modelo motion or Assemblo view) -->
+
+### Slicer-Ready Print Prep & Multi-Bed Workspace
+- **Print Prep (Selective Brim & Braced Breakaway Supports)**: Apply exact-footprint Brims, Mouse Ears, and rock-solid cross-braced Breakaway / Tree Supports *per selected object* — exported directly into `.STL` and `.3MF`.
+- **Smart Supports**: Automatically analyzes all 6 print orientations, skips short printable bridges and vertical screw threads, and minimizes support pins.
+- **Multi-Bed Side-by-Side Workspace (1–6 Beds)**: Persistent printer bed presets (Creality K2 Pro, K2 Plus, K1, Bambu, Prusa, plus custom beds) with multi-plate side-by-side layout, Auto-Pack, and one-click per-bed `.3MF` export.
+- **Transparent Underside Glass Bed**: Orbit underneath the build plate to inspect bottom faces, grooves, holes, and supports through a semi-transparent blueprint glass bed while keeping a crisp studio plate from above.
+- **Inspection Tools**: Live Overhang Heatmap, Measure Caliper, and non-destructive X-Ray Cross-Section slicer.
+
+{screenhere}
+<!-- Screenshot: Multi-Bed Print Prep with Smart Supports / Brim or Transparent Underside Bed view -->
+
+### Fast macOS UX
+- **Apple-Inspired Two-Tier Toolbars**: Clean top category bar paired with a contextual left sub-tool strip so the viewport stays uncluttered.
+- **Double-Tap `⌘ ⌘` Quick Tool Ring**: Double-tap Command anywhere to summon a frosted-glass radial tool launcher right around your cursor (or centered on screen when your pointer is outside the viewport).
+
+{screenhere}
+<!-- Screenshot: Double-Tap Command (⌘ ⌘) Radial Quick Tool Ring over the 3D viewport -->
+
+### AI CAD Copilot & Built-In Live MCP Server
+- **BYOK AI Assistant**: Connect your own API key (stored locally with `0600` permissions) to create and modify live parametric models with natural language.
+- **Built-In Live MCP Server**: ezy3D runs a local Streamable HTTP Model Context Protocol server (`http://127.0.0.1:41932/mcp`, spec `2025-03-26`) exposing **22 live CAD tools** so AI agents can inspect the scene, create shapes, cut holes, generate gears, assemble parts, optimize supports, run collision tests, and export `.3MF`/`.STL` files directly in your open window.
+
+{screenhere}
+<!-- Screenshot: AI CAD Assistant / Live MCP Server panel -->
+
+---
+
+## Installation
+
+### Download `.DMG` (Recommended)
+1. Download **`ezy3D-1.8.2-macOS-arm64.dmg`** from the [Releases](../../releases) page.
+2. Open the `.dmg` and drag **ezy3D.app** into **Applications**.
+3. If macOS Gatekeeper warns on first launch (unsigned indie build), right-click **ezy3D.app → Open**, or run:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/ezy3D.app
+   ```
+
+### Build from Source
+
+**Requirements:** macOS 14.0+ (Sonoma or newer), Apple Silicon (`arm64`), Xcode 16+ (Swift 6).
+
+```bash
+# 1. Clone the repository
+git clone https://github.com/UsamaZahrani-coder/ezy3D.git
+cd ezy3D
+
+# 2. Run the full test suite (61 watertight CAD & feature tests)
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
+
+# 3. Build standalone macOS app bundle (build/ezy3D.app)
+./scripts/build-app.sh
+
+# 4. Build compressed installer DMG (build/ezy3D-1.8.2-macOS-arm64.dmg)
+./scripts/build-dmg.sh
+```
+
+---
+
+## Connecting via MCP
+
+Enable the built-in MCP server inside ezy3D, then add this to your MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "ezy3d": {
+      "url": "http://127.0.0.1:41932/mcp"
+    }
+  }
+}
+```
+
+Verify the server is running:
+```bash
+curl http://127.0.0.1:41932/health
+```
+
+**Exposed MCP Tools (22):** `get_scene`, `apply_cad_actions`, `add_shape`, `modify_part`, `add_hole`, `hollow_and_lid`, `add_gear`, `morpho_shape`, `add_sweet_teeth`, `check_printability`, `assemblo`, `print_prep`, `smart_supports`, `test_modelo`, `export_model`, `save_project`, `open_project`, `import_file`, `set_camera`, `undo`, `redo`, `clear_scene`.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| **`⌘ ⌘`** (Double-Tap Command) | Open / close Radial Quick Tool Ring |
+| **Right-Click** (on object) | Edit object or individual merged sub-parts in place |
+| **Right-Drag** / **Scroll** | Orbit camera / Zoom |
+| **`Space`** | Click any face to orient that face flat onto the print bed |
+| **`H`** / **`⌃`-Drag Hole** | Punch Hole / Live-resize selected hole |
+| **`T`** / **`Y`** / **`K`** | 3D Text / Honeycomb / Sweet Teeth |
+| **`R`** / **`M`** / **`G`** / **`S`** / **`C`** | Rotate / Stick & Merge / Hinge / Slide / Split Cut |
+| **`W`** / **`A`** / **`V`** / **`P`** | Morpho Sculpt / Assemblo / Test-Modelo / Print Prep |
+| **`D`** / **`X`** / **`F`** | Measure Caliper / X-Ray Cross-Section / Frame Selection |
+| **`⌘Z`** / **`⇧⌘Z`** | Undo / Redo |
+| **`⇧⌘E`** / **`⌥⌘E`** | Export `.STL` / Export `.3MF` |
+
+---
+
+## Architecture
+
+| Module | Purpose |
+| :--- | :--- |
+| [`Sources/CManifold`](Sources/CManifold) | Vendored Manifold v4 C++ watertight boolean & mesh kernel + C bridge |
+| [`Sources/Ezy3DCore`](Sources/Ezy3DCore) | Scene graph, non-destructive CSG evaluator, gears, threads, hinges, slides, Assemblo, Test-Modelo, Print Prep, Smart Supports, STL/3MF/SVG I/O, AI CAD engine, MCP protocol router |
+| [`Sources/Ezy3DApp`](Sources/Ezy3DApp) | Native SwiftUI macOS interface, Metal 3D viewport renderer, toolbars, Quick Tool Ring, unified Inspector, BYOK AI service, Streamable HTTP MCP server |
+| [`Tests/Ezy3DCoreTests`](Tests/Ezy3DCoreTests) | 61 automated tests verifying watertightness, clearances, collision math, print prep, exporters, and MCP routing |
+
+---
+
+## License
+
+Built by **Usama Yousef**. Manifold geometry kernel is included under its Apache 2.0 license (`Sources/CManifold/vendor/LICENSE`).
