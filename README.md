@@ -18,8 +18,11 @@
 
 ---
 
-{screenhere}
-<!-- Hero screenshot: full ezy3D studio workspace with a finished 3D-printable model on the build plate -->
+<p align="center">
+  <img src="docs/screenshots/workspace-starter.jpg" width="900" alt="ezy3D v1.8.2 Native macOS CAD Workspace" />
+  <br />
+  <em>ezy3D v1.8.2 — Native macOS Metal workspace with starter primitives, multi-bed presets, and live MCP server</em>
+</p>
 
 **ezy3D** is a fast, native macOS CAD studio designed from the ground up for makers and 3D printing. Instead of fighting complex industrial menus or broken meshes, every primitive, boolean, thread, gear, hinge, support, and brim in ezy3D runs on a vendored **Manifold v4** C++ geometry kernel — guaranteeing **100% watertight, slicer-ready `.STL` and `.3MF` exports** in a lightweight ~19 MB native app.
 
@@ -33,8 +36,11 @@
 - **3D Text, SVG & STL Remixing**: Standalone 3D text or face-mapped Emboss, Engrave, and Cut-Through stamps; `.SVG` logo/outline 3D extrusion; and `.STL` drag-and-drop import with auto-grounding and full boolean remixing.
 - **Shells, Lids, Patterns & Cuts**: One-click Hollow/Shell + matching printable Lid, Linear & Circular Arrays (shapes & holes), Straight-Line Split Cut, Stick & Merge, Align/Distribute, and Mirror.
 
-{screenhere}
-<!-- Screenshot: Unified Merged Object Properties Inspector + Right-Click Sub-Part Context Menu -->
+<p align="center">
+  <img src="docs/screenshots/unified-merged-inspector.jpg" width="340" alt="Unified Merged Object Properties Inspector" />
+  <br />
+  <em>Unified Merged Object Inspector — view and edit every merged solid &amp; cut sub-part directly in one place</em>
+</p>
 
 ### Mechanical & Functional 3D-Printing Tools
 - **Punch Hole & Fit Hole**: Vertical and horizontal multi-object holes (`⌃`-drag live hole resize) plus automatic clearance fitting (`Fit Hole`) so pegs, shafts, and inserts actually fit off the printer.
@@ -44,8 +50,6 @@
 - **Morpho Organic Sculpting**: Non-destructive twist, taper, bulge, bend, wave ripples, and live 3D clay sculpt brushes.
 - **Assemblo & Interactive Test-Modelo**: Smart magnetic assembly with alignment pins/magnets (`Assemblo`), exploded views, live interactive pull-tab/gear/hinge/slide animation, and exact 3D collision checking (`Test-Modelo`).
 
-{screenhere}
-<!-- Screenshot: Mechanical parts (Gears / Sweet Teeth / Test-Modelo motion or Assemblo view) -->
 
 ### Slicer-Ready Print Prep & Multi-Bed Workspace
 - **Print Prep (Selective Brim & Braced Breakaway Supports)**: Apply exact-footprint Brims, Mouse Ears, and rock-solid cross-braced Breakaway / Tree Supports *per selected object* — exported directly into `.STL` and `.3MF`.
@@ -54,22 +58,33 @@
 - **Transparent Underside Glass Bed**: Orbit underneath the build plate to inspect bottom faces, grooves, holes, and supports through a semi-transparent blueprint glass bed while keeping a crisp studio plate from above.
 - **Inspection Tools**: Live Overhang Heatmap, Measure Caliper, and non-destructive X-Ray Cross-Section slicer.
 
-{screenhere}
-<!-- Screenshot: Multi-Bed Print Prep with Smart Supports / Brim or Transparent Underside Bed view -->
+<p align="center">
+  <img src="docs/screenshots/print-prep-panel.jpg" width="300" alt="Print Prep Panel with Smart Supports, Selective Brims, and Breakaway Supports" />
+  <br />
+  <em>Print Prep — Smart Supports, per-object Brim / Mouse Ears, braced Tree &amp; Pillar Supports, and direct .3MF / .STL export</em>
+</p>
 
 ### Fast macOS UX
 - **Apple-Inspired Two-Tier Toolbars**: Clean top category bar paired with a contextual left sub-tool strip so the viewport stays uncluttered.
 - **Double-Tap `⌘ ⌘` Quick Tool Ring**: Double-tap Command anywhere to summon a frosted-glass radial tool launcher right around your cursor (or centered on screen when your pointer is outside the viewport).
 
-{screenhere}
-<!-- Screenshot: Double-Tap Command (⌘ ⌘) Radial Quick Tool Ring over the 3D viewport -->
+<p align="center">
+  <img src="docs/screenshots/quick-tool-ring.jpg" width="680" alt="Double-Tap Command Quick Tool Ring over a Cup Holder with Braced Supports and Brim" />
+  <br />
+  <em>Double-tap ⌘ ⌘ Quick Tool Ring over a watertight Desk Clamp Cup Holder with braced breakaway supports, outer brim, and M18 threads</em>
+</p>
 
 ### AI CAD Copilot & Built-In Live MCP Server
 - **BYOK AI Assistant**: Connect your own API key (stored locally with `0600` permissions) to create and modify live parametric models with natural language.
 - **Built-In Live MCP Server**: ezy3D runs a local Streamable HTTP Model Context Protocol server (`http://127.0.0.1:41932/mcp`, spec `2025-03-26`) exposing **22 live CAD tools** so AI agents can inspect the scene, create shapes, cut holes, generate gears, assemble parts, optimize supports, run collision tests, and export `.3MF`/`.STL` files directly in your open window.
 
-{screenhere}
-<!-- Screenshot: AI CAD Assistant / Live MCP Server panel -->
+<p align="center">
+  <img src="docs/screenshots/ai-connect.jpg" width="380" alt="ezy3D AI — Connect Gemini, OpenAI, Claude, or Local LLM + MCP Server" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/ai-assistant.jpg" width="380" alt="ezy3D AI Assistant — Live CAD Prompts and MCP Indicator" />
+  <br />
+  <em>BYOK AI Assistant (Gemini, OpenAI, Claude, or Local Ollama/LM Studio) paired with the live built-in MCP server</em>
+</p>
 
 ---
 
