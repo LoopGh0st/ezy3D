@@ -90,7 +90,7 @@ public extension MCPCADHost {
 
 public enum MCPProtocolRouter {
     public static let serverName = "ezy3d"
-    public static let serverVersion = "2.0.0"
+    public static let serverVersion = "2.1.1"
     public static let latestProtocolVersion = "2025-03-26"
 
     public struct RouteResult: Sendable {

@@ -3136,10 +3136,10 @@ final class Ezy3DCoreTests: XCTestCase {
             return res.responseData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         }
 
-        // 1. Server version reports 2.0.0
+        // 1. Server version reports 2.1.1
         let initResp = try callMCP(["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": ["protocolVersion": "2025-03-26"]])
         let serverInfo = ((initResp?["result"] as? [String: Any])?["serverInfo"] as? [String: Any])
-        XCTAssertEqual(serverInfo?["version"] as? String, "2.0.0")
+        XCTAssertEqual(serverInfo?["version"] as? String, "2.1.1")
 
         // 2. MCP add_gear(makeMate: true) creates 2 watertight meshing herringbone gears!
         let gearResp = try callMCP([
@@ -4585,5 +4585,181 @@ final class Ezy3DCoreTests: XCTestCase {
         XCTAssertEqual(doc.sketches.count, 2)
         XCTAssertEqual(doc.connections.count, 1)
         XCTAssertFalse(stack.canRedo)
+    }
+
+    func testSketchMeDeleteSketchAndAngled3DRayPlaneDrawingRoundTrip() throws {
+        // 1. Multi-sketch deletion cleans up linked connections and resets cleanly on the last remaining sketch (100% ⌘Z undoable)
+        var stack = UndoStack<SketchDocument>()
+        let box = SketchItem(plane: .top, kind: .solid, label: "Base", geometry: .rectangle(center: SIMD2(0, 0), size: SIMD2(60, 40), cornerRadius: 4), thicknessMM: 18)
+        let s1 = SketchLayer(name: "Base", color: .studioBlue, offsetMM: SIMD3(10, -5, 0), items: [box])
+        let s2 = SketchLayer(name: "Arm", color: .amber, offsetMM: SIMD3(55, 0, 12))
+        let s3 = SketchLayer(name: "Cap", color: .sageGreen, offsetMM: SIMD3(0, 30, 20))
+        let c12 = SketchConnection(kind: .hingeJoin, fromSketchID: s1.id, toSketchID: s2.id, label: "Arm Hinge")
+        let c13 = SketchConnection(kind: .screwFit, fromSketchID: s1.id, toSketchID: s3.id, label: "Cap Screw")
+
+        var doc = SketchDocument(sketches: [s1, s2, s3], connections: [c12, c13])
+
+        // Delete middle sketch s2 -> removes s2 + c12, keeps s1, s3, c13
+        stack.record(doc)
+        let del2 = doc.deleteSketch(id: s2.id)
+        XCTAssertFalse(del2.wasReset)
+        XCTAssertEqual(doc.sketches.map(\.id), [s1.id, s3.id])
+        XCTAssertEqual(doc.connections.map(\.id), [c13.id])
+        XCTAssertEqual(del2.nextActiveID, s3.id)
+
+        // Delete s3 -> leaves only s1 and 0 connections
+        stack.record(doc)
+        let del3 = doc.deleteSketch(id: s3.id)
+        XCTAssertFalse(del3.wasReset)
+        XCTAssertEqual(doc.sketches.map(\.id), [s1.id])
+        XCTAssertTrue(doc.connections.isEmpty)
+        XCTAssertEqual(del3.nextActiveID, s1.id)
+
+        // Delete last remaining sketch s1 -> cleanly resets to an empty Sketch 1
+        stack.record(doc)
+        let delLast = doc.deleteSketch(id: s1.id)
+        XCTAssertTrue(delLast.wasReset)
+        XCTAssertEqual(doc.sketches.count, 1)
+        XCTAssertEqual(doc.sketches[0].name, "Sketch 1")
+        XCTAssertTrue(doc.sketches[0].items.isEmpty)
+        XCTAssertEqual(delLast.nextActiveID, doc.sketches[0].id)
+
+        // ⌘Z restores s1 and its box cleanly!
+        doc = try XCTUnwrap(stack.undo(current: doc))
+        XCTAssertEqual(doc.sketches.count, 1)
+        XCTAssertEqual(doc.sketches[0].id, s1.id)
+        XCTAssertEqual(doc.sketches[0].items.count, 1)
+
+        // 2. Exact orthographic 3D Angled ray-plane unprojection across ALL 6 faces (< 1e-4 mm accuracy!)
+        let angledDoc = SketchDocument(sketches: [s1, s2])
+        let cam = SketchAngledCamera.fit(
+            document: angledDoc,
+            azimuth: 0.62,
+            elevation: 0.46,
+            explodeMM: 12.0,
+            width: 960.0,
+            height: 640.0
+        )
+        let localBounds = s1.estimatedLocalBounds3D()
+        let worldOff = SketchAngledCamera.explodedOffset(for: s1, index: 0, visibleSketches: angledDoc.sketches, explodeMM: 12.0)
+        let testUVs: [SIMD2<Double>] = [SIMD2(0, 0), SIMD2(-17.5, 24.25), SIMD2(31.4, -12.8)]
+
+        for plane in SketchViewPlane.allCases {
+            let depth = s1.faceDepthAlongNormal(for: plane, localBounds: localBounds)
+            for uv in testUVs {
+                let p3 = plane.point3D(uv: uv, depthAlongNormal: depth) + worldOff
+                let screenPt = cam.toScreen(p3)
+                guard let recovered = cam.rayIntersectPlane(
+                    screenPt: screenPt,
+                    plane: plane,
+                    depthAlongNormal: depth,
+                    sketchWorldOffset: worldOff
+                ) else {
+                    XCTFail("Expected valid ray-plane hit on \(plane.rawValue) face from angled isometric camera")
+                    return
+                }
+                XCTAssertEqual(recovered.x, uv.x, accuracy: 1e-4, "U mismatch on \(plane.rawValue)")
+                XCTAssertEqual(recovered.y, uv.y, accuracy: 1e-4, "V mismatch on \(plane.rawValue)")
+            }
+        }
+
+        // 3. Edge-on safety guard: viewing Front plane (normal = 0,-1,0) from pure side (azimuth = π/2, elevation = 0 -> camForward = (-1,0,0)) returns nil
+        let edgeCam = SketchAngledCamera(azimuth: .pi / 2.0, elevation: 0.0, mid2: .zero, scale: 4.0, viewportWidth: 800, viewportHeight: 600)
+        XCTAssertNil(edgeCam.rayIntersectPlane(screenPt: SIMD2(400, 300), plane: .front, depthAlongNormal: 20, sketchWorldOffset: .zero))
+        // Meanwhile Right plane (normal = 1,0,0) IS directly facing edgeCam (|dot| == 1.0) and hits cleanly!
+        XCTAssertNotNil(edgeCam.rayIntersectPlane(screenPt: SIMD2(400, 300), plane: .right, depthAlongNormal: 30, sketchWorldOffset: .zero))
+    }
+
+    func testSketchMeFree2DMultiSideStrokesNotesRenderPackageAndProjectRoundTrip() throws {
+        var doc = SketchDocument(studioMode: .free2D)
+        doc.free2D.overallIdea = "Desk cable organizer box — AI decide height"
+        doc.free2D.sizePolicy = .mixNotesAndAI
+
+        // Draw freely on Top, Front, and Right sides
+        let topRect = Free2DStroke(kind: .rectangle, points: [SIMD2(0.2, 0.2), SIMD2(0.8, 0.8)], color: .skyBlue, lineWidth: 4.0)
+        let topPen = Free2DStroke(kind: .freehand, points: [SIMD2(0.3, 0.3), SIMD2(0.5, 0.4), SIMD2(0.7, 0.3)], color: .inkWhite, lineWidth: 3.0)
+        let topDim = Free2DNote(position: SIMD2(0.5, 0.14), text: "120 mm wide", isDimension: true)
+        let topNote = Free2DNote(position: SIMD2(0.5, 0.5), text: "Hollow + lid", isDimension: false)
+
+        doc.free2D.mutateSheet(for: .top) {
+            $0.strokes = [topRect, topPen]
+            $0.notes = [topDim, topNote]
+        }
+        doc.free2D.mutateSheet(for: .front) {
+            $0.strokes = [
+                Free2DStroke(kind: .rectangle, points: [SIMD2(0.2, 0.3), SIMD2(0.8, 0.8)], color: .skyBlue, lineWidth: 4.0),
+                Free2DStroke(kind: .circle, points: [SIMD2(0.42, 0.52), SIMD2(0.58, 0.68)], color: .coralRed, lineWidth: 3.5)
+            ]
+            $0.notes = [Free2DNote(position: SIMD2(0.5, 0.6), text: "USB-C slot", isDimension: false)]
+        }
+        doc.free2D.mutateSheet(for: .right) {
+            $0.strokes = [Free2DStroke(kind: .arrow, points: [SIMD2(0.25, 0.5), SIMD2(0.65, 0.5)], color: .violet, lineWidth: 3.5, label: "Vents")]
+            $0.notes = [Free2DNote(position: SIMD2(0.68, 0.5), text: "Honeycomb here", isDimension: false)]
+        }
+
+        XCTAssertEqual(doc.free2D.drawnSides, [.top, .front, .right])
+        XCTAssertEqual(doc.free2D.totalStrokeCount, 5)
+        XCTAssertEqual(doc.free2D.totalNoteCount, 4)
+        XCTAssertTrue(doc.hasAnyContent)
+
+        // Verify stroke eraser hit-testing accurately hits edges and misses far points
+        XCTAssertTrue(topRect.hitTest(normalizedPoint: SIMD2(0.5, 0.2), tolerance: 0.025))
+        XCTAssertFalse(topRect.hitTest(normalizedPoint: SIMD2(0.5, 0.5), tolerance: 0.025))
+        XCTAssertTrue(topPen.hitTest(normalizedPoint: SIMD2(0.5, 0.4), tolerance: 0.025))
+
+        // Verify headless 2D export package renders 1 storyboard overview + 3 drawn side PNGs + exact JSON!
+        let pkg = SketchMeRenderer.buildExportPackage(document: doc, viewMode: "all", includeImages: true, width: 640, height: 420)
+        XCTAssertEqual(pkg.sheets.count, 4, "Expected 1 All-Sides Storyboard + 3 drawn sides (Top, Front, Right)")
+        for sheet in pkg.sheets {
+            XCTAssertEqual(sheet.pngData.prefix(4), Data([0x89, 0x50, 0x4E, 0x47]), "Every 2D sheet must be a valid PNG")
+        }
+        XCTAssertTrue(pkg.blueprintJSON.contains("\"format\" : \"ezy3d-sketch-me-2d-free-v1\""))
+        XCTAssertTrue(pkg.blueprintJSON.contains("\"mode\" : \"2d_free_sketch\""))
+        XCTAssertTrue(pkg.blueprintJSON.contains("120 mm wide"))
+        XCTAssertTrue(pkg.blueprintJSON.contains("Honeycomb here"))
+        XCTAssertTrue(pkg.blueprintJSON.contains("Desk cable organizer box"))
+
+        // Verify Undo/Redo + .ezy3d JSON round-trip preserves 2D mode, sides, strokes, and notes losslessly
+        var undo = UndoStack<SketchDocument>()
+        undo.record(doc)
+        doc.free2D.clearSide(.right)
+        XCTAssertEqual(doc.free2D.drawnSides, [.top, .front])
+        doc = try XCTUnwrap(undo.undo(current: doc))
+        XCTAssertEqual(doc.free2D.drawnSides, [.top, .front, .right])
+
+        var design = DesignDocument(name: "Free2DProject", parts: [])
+        design.sketchStudio = doc
+        let encoded = try ProjectFileIO.encode(document: design)
+        let decoded = try ProjectFileIO.decode(from: encoded)
+        XCTAssertEqual(decoded.sketchStudio.studioMode, .free2D)
+        XCTAssertEqual(decoded.sketchStudio.free2D.drawnSides, [.top, .front, .right])
+        XCTAssertEqual(decoded.sketchStudio.free2D.totalNoteCount, 4)
+        XCTAssertEqual(decoded.sketchStudio.free2D.sizePolicy, .mixNotesAndAI)
+
+        // Verify semantic color legend is emitted in 2D blueprint JSON!
+        XCTAssertTrue(pkg.blueprintJSON.contains("\"colorLegend\""))
+        XCTAssertTrue(pkg.blueprintJSON.contains("Threaded or screw hole"))
+
+        // Verify TRUE PARTIAL BRUSH ERASER:
+        // 1) Erasing the middle of a horizontal line splits it into 2 surviving fragments right on the brush boundary!
+        let line = Free2DStroke(kind: .line, points: [SIMD2(0.1, 0.5), SIMD2(0.9, 0.5)], color: .skyBlue, lineWidth: 4.0)
+        let splitLine = line.erasingCircle(center: SIMD2(0.5, 0.5), radius: 0.05, aspectRatio: 1.0)
+        XCTAssertEqual(splitLine.count, 2, "Erasing middle of a line must split it into 2 fragments, NOT delete the whole line!")
+        XCTAssertEqual(splitLine[0].points.first!.x, 0.1, accuracy: 1e-4)
+        XCTAssertEqual(splitLine[0].points.last!.x, 0.45, accuracy: 1e-3)
+        XCTAssertEqual(splitLine[1].points.first!.x, 0.55, accuracy: 1e-3)
+        XCTAssertEqual(splitLine[1].points.last!.x, 0.9, accuracy: 1e-4)
+
+        // 2) Erasing one spot on the bottom edge of a Box leaves the rest of the Box intact as an open U-shape!
+        let box = Free2DStroke(kind: .rectangle, points: [SIMD2(0.2, 0.2), SIMD2(0.8, 0.8)], color: .orangeScrewHole, lineWidth: 4.0)
+        let carvedBox = box.erasingCircle(center: SIMD2(0.5, 0.8), radius: 0.06, aspectRatio: 1.0)
+        XCTAssertFalse(carvedBox.isEmpty, "Erasing one edge of a Box must preserve the remaining walls!")
+        XCTAssertTrue(carvedBox.allSatisfy { $0.color == .orangeScrewHole })
+
+        // 3) Erasing far away from a stroke returns the exact untouched primitive verbatim!
+        let untouched = box.erasingCircle(center: SIMD2(0.5, 0.5), radius: 0.04, aspectRatio: 1.0)
+        XCTAssertEqual(untouched.count, 1)
+        XCTAssertEqual(untouched[0].id, box.id)
+        XCTAssertEqual(untouched[0].kind, .rectangle)
     }
 }

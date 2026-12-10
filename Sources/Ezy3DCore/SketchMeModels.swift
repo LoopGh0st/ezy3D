@@ -856,9 +856,480 @@ public struct SketchConnection: Codable, Equatable, Hashable, Identifiable, Send
     }
 }
 
+// MARK: - Sketch Me Studio Modes (2D Freehand Multi-Side vs 2.5D Beta CAD)
+
+public enum SketchStudioMode: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case free2D
+    case cad25D
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .free2D: return "2D Free Sketch"
+        case .cad25D: return "2.5D (Beta)"
+        }
+    }
+
+    public var shortTitle: String {
+        switch self {
+        case .free2D: return "2D"
+        case .cad25D: return "2.5D Beta"
+        }
+    }
+}
+
+public enum Free2DSizePolicy: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case mixNotesAndAI
+    case aiDecides
+    case followNotes
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .mixNotesAndAI: return "My Notes + AI"
+        case .aiDecides:     return "AI Decides"
+        case .followNotes:   return "My Notes Only"
+        }
+    }
+
+    public var guidanceText: String {
+        switch self {
+        case .mixNotesAndAI:
+            return "Use every size/dimension note written on the 2D drawings. For any dimension not specified by the user, choose practical, sturdy, 3D-printable millimeter dimensions that match the drawn proportions."
+        case .aiDecides:
+            return "The user sketched freely without exact sizes — choose sensible, practical, 3D-printable millimeter dimensions matching the drawn proportions across all views."
+        case .followNotes:
+            return "Strictly match every dimension and size note annotated on the 2D side drawings."
+        }
+    }
+}
+
+public enum Free2DStrokeColor: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case skyBlue
+    case coralRed
+    case orangeScrewHole
+    case amberGold
+    case mintGreen
+    case violet
+    case inkWhite
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .skyBlue:         return "Blue"
+        case .coralRed:        return "Red"
+        case .orangeScrewHole: return "Orange"
+        case .amberGold:       return "Yellow"
+        case .mintGreen:       return "Green"
+        case .violet:          return "Purple"
+        case .inkWhite:        return "White"
+        }
+    }
+
+    /// Short semantic CAD role label matching 2.5D mode!
+    public var cadRoleShort: String {
+        switch self {
+        case .skyBlue:         return "Solid"
+        case .coralRed:        return "Hole"
+        case .orangeScrewHole: return "Screw Hole"
+        case .amberGold:       return "Screw/Gear"
+        case .mintGreen:       return "Hinge"
+        case .violet:          return "Connect"
+        case .inkWhite:        return "Sketch"
+        }
+    }
+
+    /// Detailed CAD role meaning sent to ezy3D AI & MCP `get_sketch`.
+    public var cadRoleMeaning: String {
+        switch self {
+        case .skyBlue:         return "Solid body / main structure"
+        case .coralRed:        return "Hole / cutout / slot / opening"
+        case .orangeScrewHole: return "Threaded or screw hole"
+        case .amberGold:       return "Screw, bolt, or gear"
+        case .mintGreen:       return "Hinge, slide, or moving joint"
+        case .violet:          return "Connection / fit arrow"
+        case .inkWhite:        return "General outline / guide sketch"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .skyBlue:         return "cube.fill"
+        case .coralRed:        return "circle.dashed"
+        case .orangeScrewHole: return "record.circle"
+        case .amberGold:       return "gearshape.fill"
+        case .mintGreen:       return "rectangle.split.2x1"
+        case .violet:          return "arrow.up.right"
+        case .inkWhite:        return "pencil.tip"
+        }
+    }
+
+    public var rgb: (r: Double, g: Double, b: Double) {
+        switch self {
+        case .skyBlue:         return (0.24, 0.66, 1.00)
+        case .coralRed:        return (1.00, 0.36, 0.34)
+        case .orangeScrewHole: return (1.00, 0.58, 0.16)
+        case .amberGold:       return (1.00, 0.80, 0.22)
+        case .mintGreen:       return (0.26, 0.88, 0.54)
+        case .violet:          return (0.74, 0.44, 1.00)
+        case .inkWhite:        return (0.95, 0.96, 0.99)
+        }
+    }
+}
+
+public enum Free2DStrokeKind: String, Codable, CaseIterable, Hashable, Sendable {
+    case freehand
+    case line
+    case rectangle
+    case circle
+    case arrow
+}
+
+/// A freehand pen stroke, shape, or arrow drawn in normalized `[0, 1] × [0, 1]` coordinates on a 2D side sheet.
+public struct Free2DStroke: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var kind: Free2DStrokeKind
+    public var points: [SIMD2<Double>]
+    public var color: Free2DStrokeColor
+    public var lineWidth: Double
+    public var label: String
+
+    public init(
+        id: UUID = UUID(),
+        kind: Free2DStrokeKind = .freehand,
+        points: [SIMD2<Double>],
+        color: Free2DStrokeColor = .skyBlue,
+        lineWidth: Double = 3.5,
+        label: String = ""
+    ) {
+        self.id = id
+        self.kind = kind
+        self.points = points
+        self.color = color
+        self.lineWidth = max(1.0, min(14.0, lineWidth))
+        self.label = label
+    }
+
+    /// Distance from normalized point `pt` to this stroke (in aspect-corrected isotropic space where Y spans 1.0).
+    public func hitTest(normalizedPoint pt: SIMD2<Double>, tolerance: Double = 0.025, aspectRatio: Double = 1.0) -> Bool {
+        guard !points.isEmpty else { return false }
+        let aScale = max(0.2, aspectRatio)
+        func iso(_ p: SIMD2<Double>) -> SIMD2<Double> { SIMD2(p.x * aScale, p.y) }
+        let pIso = iso(pt)
+
+        switch kind {
+        case .freehand:
+            if points.count == 1 { return simd_distance(iso(points[0]), pIso) <= tolerance }
+            for i in 0..<(points.count - 1) {
+                if Self.segmentDistance(pIso, iso(points[i]), iso(points[i + 1])) <= tolerance { return true }
+            }
+            return false
+        case .line, .arrow:
+            guard let a = points.first, let b = points.last else { return false }
+            return Self.segmentDistance(pIso, iso(a), iso(b)) <= tolerance
+        case .rectangle:
+            guard let a = points.first, let b = points.last else { return false }
+            let mn = SIMD2(min(a.x, b.x), min(a.y, b.y))
+            let mx = SIMD2(max(a.x, b.x), max(a.y, b.y))
+            let corners = [SIMD2(mn.x, mn.y), SIMD2(mx.x, mn.y), SIMD2(mx.x, mx.y), SIMD2(mn.x, mx.y)]
+            for i in 0..<4 {
+                if Self.segmentDistance(pIso, iso(corners[i]), iso(corners[(i + 1) % 4])) <= tolerance { return true }
+            }
+            return false
+        case .circle:
+            let poly = sampledPolyline()
+            guard poly.count >= 2 else { return false }
+            for i in 0..<(poly.count - 1) {
+                if Self.segmentDistance(pIso, iso(poly[i]), iso(poly[i + 1])) <= tolerance { return true }
+            }
+            return false
+        }
+    }
+
+    /// True partial brush eraser: removes ONLY the exact portion of this stroke inside the circular brush
+    /// `(center, radius)` (in aspect-corrected isotropic coordinates) and returns the surviving stroke fragment(s)!
+    /// Untouched strokes are returned verbatim (`[self]`) without converting primitives.
+    public func erasingCircle(
+        center: SIMD2<Double>,
+        radius: Double,
+        aspectRatio: Double = 1.0
+    ) -> [Free2DStroke] {
+        let r = max(0.004, radius)
+        let aScale = max(0.2, aspectRatio)
+        guard hitTest(normalizedPoint: center, tolerance: r, aspectRatio: aScale) else {
+            return [self]
+        }
+
+        let poly = sampledPolyline()
+        guard !poly.isEmpty else { return [] }
+        func iso(_ p: SIMD2<Double>) -> SIMD2<Double> { SIMD2(p.x * aScale, p.y) }
+        let cIso = iso(center)
+        let r2 = r * r
+
+        if poly.count == 1 {
+            return simd_distance_squared(iso(poly[0]), cIso) > r2 ? [self] : []
+        }
+
+        var chunks: [[SIMD2<Double>]] = []
+        var current: [SIMD2<Double>] = []
+
+        func flushCurrent() {
+            if current.count >= 2 {
+                // Keep chunk only if it has meaningful visible length (> 0.004)
+                var len = 0.0
+                for i in 0..<(current.count - 1) {
+                    len += simd_distance(iso(current[i]), iso(current[i + 1]))
+                }
+                if len >= 0.004 {
+                    chunks.append(current)
+                }
+            }
+            current = []
+        }
+
+        func appendPoint(_ p: SIMD2<Double>) {
+            if let last = current.last, simd_distance_squared(last, p) < 1e-10 { return }
+            current.append(p)
+        }
+
+        for i in 0..<(poly.count - 1) {
+            let p0 = poly[i]
+            let p1 = poly[i + 1]
+            let a = iso(p0)
+            let b = iso(p1)
+            let d = b - a
+            let f = a - cIso
+            let aa = simd_dot(d, d)
+
+            let inside0 = simd_dot(f, f) <= r2
+            let inside1 = simd_distance_squared(b, cIso) <= r2
+
+            if aa < 1e-12 {
+                if !inside0 { appendPoint(p0) } else { flushCurrent() }
+                continue
+            }
+
+            let bb = 2.0 * simd_dot(f, d)
+            let cc = simd_dot(f, f) - r2
+            let disc = bb * bb - 4.0 * aa * cc
+
+            if disc <= 0 {
+                // Entire segment lies strictly outside the eraser circle
+                appendPoint(p0)
+                appendPoint(p1)
+                continue
+            }
+
+            let sqrtDisc = sqrt(disc)
+            let t1 = (-bb - sqrtDisc) / (2.0 * aa)
+            let t2 = (-bb + sqrtDisc) / (2.0 * aa)
+
+            if t2 <= 0.0 || t1 >= 1.0 {
+                // Intersection lies outside segment [0, 1] -> keep full segment
+                appendPoint(p0)
+                appendPoint(p1)
+            } else if inside0 && inside1 {
+                // Entire segment is inside the eraser circle -> discard & split
+                flushCurrent()
+            } else if !inside0 && inside1 {
+                // Enters eraser circle at t1 ∈ [0, 1] -> keep [0, t1], then split
+                let enterT = max(0.0, min(1.0, t1))
+                appendPoint(p0)
+                appendPoint(p0 + (p1 - p0) * enterT)
+                flushCurrent()
+            } else if inside0 && !inside1 {
+                // Exits eraser circle at t2 ∈ [0, 1] -> start fresh chunk at [t2, 1]
+                flushCurrent()
+                let exitT = max(0.0, min(1.0, t2))
+                appendPoint(p0 + (p1 - p0) * exitT)
+                appendPoint(p1)
+            } else {
+                // Passes straight through the eraser circle (t1..t2 ⊂ (0, 1)) -> keep [0, t1], split, start [t2, 1]!
+                let enterT = max(0.0, min(1.0, t1))
+                let exitT = max(0.0, min(1.0, t2))
+                appendPoint(p0)
+                appendPoint(p0 + (p1 - p0) * enterT)
+                flushCurrent()
+                appendPoint(p0 + (p1 - p0) * exitT)
+                appendPoint(p1)
+            }
+        }
+        flushCurrent()
+
+        return chunks.map { pts in
+            Free2DStroke(
+                kind: .freehand,
+                points: pts,
+                color: color,
+                lineWidth: lineWidth,
+                label: ""
+            )
+        }
+    }
+
+    /// Converts any stroke primitive (`line`, `rectangle`, `circle`, `arrow`, or `freehand`) into a clean polyline.
+    public func sampledPolyline() -> [SIMD2<Double>] {
+        guard !points.isEmpty else { return [] }
+        switch kind {
+        case .freehand:
+            return points
+        case .line, .arrow:
+            guard let a = points.first, let b = points.last else { return [] }
+            return [a, b]
+        case .rectangle:
+            guard let a = points.first, let b = points.last else { return [] }
+            let mn = SIMD2(min(a.x, b.x), min(a.y, b.y))
+            let mx = SIMD2(max(a.x, b.x), max(a.y, b.y))
+            return [
+                SIMD2(mn.x, mn.y),
+                SIMD2(mx.x, mn.y),
+                SIMD2(mx.x, mx.y),
+                SIMD2(mn.x, mx.y),
+                SIMD2(mn.x, mn.y)
+            ]
+        case .circle:
+            guard let a = points.first, let b = points.last else { return [] }
+            let center = (a + b) * 0.5
+            let rx = abs(b.x - a.x) * 0.5
+            let ry = abs(b.y - a.y) * 0.5
+            let segs = 72
+            var out: [SIMD2<Double>] = []
+            out.reserveCapacity(segs + 1)
+            for i in 0...segs {
+                let ang = (Double(i) / Double(segs)) * .pi * 2.0
+                out.append(SIMD2(center.x + cos(ang) * rx, center.y + sin(ang) * ry))
+            }
+            return out
+        }
+    }
+
+    private static func segmentDistance(_ p: SIMD2<Double>, _ a: SIMD2<Double>, _ b: SIMD2<Double>) -> Double {
+        let ab = b - a
+        let len2 = simd_dot(ab, ab)
+        if len2 < 1e-10 { return simd_distance(p, a) }
+        let t = max(0.0, min(1.0, simd_dot(p - a, ab) / len2))
+        return simd_distance(p, a + ab * t)
+    }
+}
+
+/// A free-placed size tag or instruction note on a 2D side sheet (e.g., `"120 mm"`, `"M4 hole"`, `"hollow inside"`).
+public struct Free2DNote: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var position: SIMD2<Double>
+    public var text: String
+    public var isDimension: Bool
+
+    public init(
+        id: UUID = UUID(),
+        position: SIMD2<Double>,
+        text: String,
+        isDimension: Bool = false
+    ) {
+        self.id = id
+        self.position = position
+        self.text = text
+        self.isDimension = isDimension
+    }
+}
+
+/// One orthographic side canvas (`Top`, `Front`, `Right`, `Left`, `Back`, or `Bottom`) in 2D Free Sketch mode.
+public struct Free2DSideSheet: Codable, Equatable, Hashable, Sendable {
+    public var plane: SketchViewPlane
+    public var strokes: [Free2DStroke]
+    public var notes: [Free2DNote]
+    public var sideCaption: String
+    public var referenceImage: SketchReferenceImage?
+
+    public init(
+        plane: SketchViewPlane,
+        strokes: [Free2DStroke] = [],
+        notes: [Free2DNote] = [],
+        sideCaption: String = "",
+        referenceImage: SketchReferenceImage? = nil
+    ) {
+        self.plane = plane
+        self.strokes = strokes
+        self.notes = notes
+        self.sideCaption = sideCaption
+        self.referenceImage = referenceImage
+    }
+
+    public var hasContent: Bool {
+        !strokes.isEmpty ||
+            !notes.isEmpty ||
+            !sideCaption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+            referenceImage != nil
+    }
+}
+
+/// Complete 6-side freehand 2D sketch pad sent directly to AI / MCP.
+public struct Free2DSketchDocument: Codable, Equatable, Hashable, Sendable {
+    public var sides: [String: Free2DSideSheet]
+    public var overallIdea: String
+    public var sizePolicy: Free2DSizePolicy
+
+    public init(
+        sides: [String: Free2DSideSheet] = [:],
+        overallIdea: String = "",
+        sizePolicy: Free2DSizePolicy = .mixNotesAndAI
+    ) {
+        self.sides = sides
+        self.overallIdea = overallIdea
+        self.sizePolicy = sizePolicy
+    }
+
+    public func sheet(for plane: SketchViewPlane) -> Free2DSideSheet {
+        sides[plane.rawValue] ?? Free2DSideSheet(plane: plane)
+    }
+
+    public mutating func mutateSheet(for plane: SketchViewPlane, _ body: (inout Free2DSideSheet) -> Void) {
+        var current = sheet(for: plane)
+        body(&current)
+        if current.hasContent {
+            sides[plane.rawValue] = current
+        } else {
+            sides.removeValue(forKey: plane.rawValue)
+        }
+    }
+
+    public mutating func clearSide(_ plane: SketchViewPlane) {
+        sides.removeValue(forKey: plane.rawValue)
+    }
+
+    public mutating func clearAll() {
+        sides.removeAll()
+        overallIdea = ""
+    }
+
+    public var drawnSides: [SketchViewPlane] {
+        SketchViewPlane.allCases.filter { sheet(for: $0).hasContent }
+    }
+
+    public var totalStrokeCount: Int {
+        sides.values.reduce(0) { $0 + $1.strokes.count }
+    }
+
+    public var totalNoteCount: Int {
+        sides.values.reduce(0) { $0 + $1.notes.count }
+    }
+
+    public var totalImageCount: Int {
+        sides.values.reduce(0) { $0 + ($1.referenceImage != nil ? 1 : 0) }
+    }
+
+    public var hasAnyContent: Bool {
+        !drawnSides.isEmpty || !overallIdea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
 // MARK: - Complete Multi-Sketch Studio Document
 
 public struct SketchDocument: Codable, Equatable, Hashable, Sendable {
+    public var studioMode: SketchStudioMode
+    public var free2D: Free2DSketchDocument
     public var sketches: [SketchLayer]
     public var connections: [SketchConnection]
     public var globalPrompt: String
@@ -868,6 +1339,8 @@ public struct SketchDocument: Codable, Equatable, Hashable, Sendable {
     public var autoSnapFreehand: Bool
 
     public init(
+        studioMode: SketchStudioMode = .cad25D,
+        free2D: Free2DSketchDocument = Free2DSketchDocument(),
         sketches: [SketchLayer] = [SketchLayer(name: "Sketch 1", color: .studioBlue)],
         connections: [SketchConnection] = [],
         globalPrompt: String = "",
@@ -876,6 +1349,8 @@ public struct SketchDocument: Codable, Equatable, Hashable, Sendable {
         snapToGrid: Bool = true,
         autoSnapFreehand: Bool = true
     ) {
+        self.studioMode = studioMode
+        self.free2D = free2D
         self.sketches = sketches.isEmpty ? [SketchLayer(name: "Sketch 1", color: .studioBlue)] : sketches
         self.connections = connections
         self.globalPrompt = globalPrompt
@@ -885,17 +1360,42 @@ public struct SketchDocument: Codable, Equatable, Hashable, Sendable {
         self.autoSnapFreehand = autoSnapFreehand
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case studioMode, free2D, sketches, connections, globalPrompt, savedForMCPAt
+        case canvasGridMM, snapToGrid, autoSnapFreehand
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedSketches = try c.decodeIfPresent([SketchLayer].self, forKey: .sketches) ?? []
+        self.sketches = decodedSketches.isEmpty ? [SketchLayer(name: "Sketch 1", color: .studioBlue)] : decodedSketches
+        self.connections = try c.decodeIfPresent([SketchConnection].self, forKey: .connections) ?? []
+        self.globalPrompt = try c.decodeIfPresent(String.self, forKey: .globalPrompt) ?? ""
+        self.savedForMCPAt = try c.decodeIfPresent(Date.self, forKey: .savedForMCPAt)
+        self.canvasGridMM = max(1.0, try c.decodeIfPresent(Double.self, forKey: .canvasGridMM) ?? 5.0)
+        self.snapToGrid = try c.decodeIfPresent(Bool.self, forKey: .snapToGrid) ?? true
+        self.autoSnapFreehand = try c.decodeIfPresent(Bool.self, forKey: .autoSnapFreehand) ?? true
+        self.free2D = try c.decodeIfPresent(Free2DSketchDocument.self, forKey: .free2D) ?? Free2DSketchDocument()
+        self.studioMode = try c.decodeIfPresent(SketchStudioMode.self, forKey: .studioMode) ?? .cad25D
+    }
+
     public var totalItemCount: Int {
         sketches.reduce(0) { $0 + $1.items.count }
     }
 
     public var totalReferenceImageCount: Int {
-        sketches.reduce(0) { $0 + $1.referenceImages.count }
+        sketches.reduce(0) { $0 + $1.referenceImages.count } + free2D.totalImageCount
+    }
+
+    public var hasAny25DContent: Bool {
+        totalItemCount > 0 ||
+            sketches.reduce(0) { $0 + $1.referenceImages.count } > 0 ||
+            !connections.isEmpty ||
+            !globalPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     public var hasAnyContent: Bool {
-        totalItemCount > 0 || totalReferenceImageCount > 0 || !connections.isEmpty ||
-            !globalPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        free2D.hasAnyContent || hasAny25DContent
     }
 
     public func sketch(id: UUID) -> SketchLayer? {
@@ -911,12 +1411,263 @@ public struct SketchDocument: Codable, Equatable, Hashable, Sendable {
         let order: [PartColor] = [.studioBlue, .amber, .sageGreen, .coral, .lavender, .warmClay, .slate, .ivory]
         return order[abs(index) % order.count]
     }
+
+    /// Deletes the sketch with `id` (and any connections attached to it).
+    /// If it was the last remaining sketch, cleanly resets the workspace to a fresh empty `Sketch 1`.
+    @discardableResult
+    public mutating func deleteSketch(id: UUID) -> (wasReset: Bool, nextActiveID: UUID) {
+        connections.removeAll { $0.fromSketchID == id || $0.toSketchID == id }
+        if sketches.count > 1 {
+            let removedIdx = sketches.firstIndex(where: { $0.id == id }) ?? 0
+            sketches.removeAll { $0.id == id }
+            let nextIdx = min(removedIdx, max(0, sketches.count - 1))
+            return (false, sketches[nextIdx].id)
+        } else {
+            let fresh = SketchLayer(name: "Sketch 1", color: .studioBlue)
+            sketches = [fresh]
+            return (true, fresh.id)
+        }
+    }
 }
 
-// MARK: - Structured Millimeter JSON Blueprint Serializer (For MCP `get_sketch` & ezy3D AI!)
+// MARK: - 3D Angled Orthographic Camera & Exact Ray-Plane Unprojection (For Direct Drawing in 3D Angled View!)
+
+public struct SketchAngledCamera: Equatable, Sendable {
+    public var azimuth: Double
+    public var elevation: Double
+    public var mid2: SIMD2<Double>
+    public var scale: Double
+    public var viewportWidth: Double
+    public var viewportHeight: Double
+
+    public init(
+        azimuth: Double,
+        elevation: Double,
+        mid2: SIMD2<Double>,
+        scale: Double,
+        viewportWidth: Double,
+        viewportHeight: Double
+    ) {
+        self.azimuth = azimuth
+        self.elevation = elevation
+        self.mid2 = mid2
+        self.scale = max(0.05, scale)
+        self.viewportWidth = max(1.0, viewportWidth)
+        self.viewportHeight = max(1.0, viewportHeight)
+    }
+
+    /// Orthonormal camera basis matching `projectRaw`:
+    /// `p2.x = dot(P, camRight)`, `p2.y = dot(P, camUp)`, ray direction = `camForward`.
+    public var camRight: SIMD3<Double> {
+        SIMD3(cos(azimuth), -sin(azimuth), 0.0)
+    }
+
+    public var camUp: SIMD3<Double> {
+        SIMD3(-sin(azimuth) * sin(elevation), -cos(azimuth) * sin(elevation), cos(elevation))
+    }
+
+    public var camForward: SIMD3<Double> {
+        SIMD3(-sin(azimuth) * cos(elevation), -cos(azimuth) * cos(elevation), -sin(elevation))
+    }
+
+    public func projectRaw(_ p: SIMD3<Double>) -> SIMD2<Double> {
+        SIMD2(simd_dot(p, camRight), simd_dot(p, camUp))
+    }
+
+    /// Projects a 3D world millimeter point to SwiftUI screen coordinates (top-left origin, Y-down).
+    public func toScreen(_ p3: SIMD3<Double>) -> SIMD2<Double> {
+        let p2 = projectRaw(p3)
+        return SIMD2(
+            viewportWidth * 0.5 + (p2.x - mid2.x) * scale,
+            viewportHeight * 0.5 - (p2.y - mid2.y) * scale
+        )
+    }
+
+    /// Exact orthographic ray-plane intersection: maps a SwiftUI screen point `(x, y)` directly onto
+    /// the 3D face `plane` (positioned at `depthAlongNormal` relative to `sketchWorldOffset`) and returns
+    /// exact 2D `(u, v)` millimeter coordinates on that face!
+    /// Returns `nil` when viewing the plane nearly edge-on (`|dot(camForward, normal)| < 0.08`).
+    public func rayIntersectPlane(
+        screenPt: SIMD2<Double>,
+        plane: SketchViewPlane,
+        depthAlongNormal: Double,
+        sketchWorldOffset: SIMD3<Double>
+    ) -> SIMD2<Double>? {
+        let normal = plane.basis.normal
+        let denom = simd_dot(camForward, normal)
+        guard abs(denom) >= 0.08 else { return nil }
+
+        let uCam = mid2.x + (screenPt.x - viewportWidth * 0.5) / scale
+        let vCam = mid2.y + (viewportHeight * 0.5 - screenPt.y) / scale
+        let rayOrigin = camRight * uCam + camUp * vCam
+        let planeOrigin = normal * depthAlongNormal + sketchWorldOffset
+
+        let t = simd_dot(planeOrigin - rayOrigin, normal) / denom
+        let hitWorld = rayOrigin + camForward * t
+        return plane.project(point3D: hitWorld - sketchWorldOffset)
+    }
+
+    /// Computes exploded 3D world offset for sketch `index` among `visibleSketches`.
+    public static func explodedOffset(
+        for sketch: SketchLayer,
+        index: Int,
+        visibleSketches: [SketchLayer],
+        explodeMM: Double
+    ) -> SIMD3<Double> {
+        guard explodeMM > 0.1, visibleSketches.count > 1 else { return sketch.offsetMM }
+        let centroid = visibleSketches.reduce(SIMD3<Double>.zero) { $0 + $1.offsetMM } / Double(visibleSketches.count)
+        let delta = sketch.offsetMM - centroid
+        if simd_length(delta) > 1.0 {
+            return sketch.offsetMM + simd_normalize(delta) * explodeMM
+        }
+        let spread = (Double(index) - Double(visibleSketches.count - 1) * 0.5) * explodeMM
+        return sketch.offsetMM + SIMD3(spread, 0, 0)
+    }
+
+    /// Auto-fits the 3D angled camera cleanly around all visible sketches inside `viewportWidth × viewportHeight`.
+    public static func fit(
+        document: SketchDocument,
+        azimuth: Double,
+        elevation: Double,
+        explodeMM: Double,
+        width: Double,
+        height: Double
+    ) -> SketchAngledCamera {
+        let visibleSketches = document.sketches.filter(\.isVisible)
+        let baseCam = SketchAngledCamera(
+            azimuth: azimuth,
+            elevation: elevation,
+            mid2: .zero,
+            scale: 1.0,
+            viewportWidth: width,
+            viewportHeight: height
+        )
+
+        var allProj: [SIMD2<Double>] = []
+        for (idx, s) in visibleSketches.enumerated() {
+            let lb = s.estimatedLocalBounds3D()
+            let off = explodedOffset(for: s, index: idx, visibleSketches: visibleSketches, explodeMM: explodeMM)
+            let mn = lb.min + off
+            let mx = lb.max + off
+            for x in [mn.x, mx.x] {
+                for y in [mn.y, mx.y] {
+                    for z in [mn.z, mx.z] {
+                        allProj.append(baseCam.projectRaw(SIMD3(x, y, z)))
+                    }
+                }
+            }
+        }
+        if allProj.isEmpty {
+            allProj = [SIMD2(-45, -35), SIMD2(45, 35)]
+        }
+        var mn2 = allProj[0]
+        var mx2 = allProj[0]
+        for p in allProj {
+            mn2 = SIMD2(min(mn2.x, p.x), min(mn2.y, p.y))
+            mx2 = SIMD2(max(mx2.x, p.x), max(mx2.y, p.y))
+        }
+        let spanX = max(40.0, (mx2.x - mn2.x) * 1.48)
+        let spanY = max(40.0, (mx2.y - mn2.y) * 1.48)
+        let mid2 = (mn2 + mx2) * 0.5
+        let scale = min(max(1.0, width) / spanX, max(1.0, height) / spanY)
+
+        return SketchAngledCamera(
+            azimuth: azimuth,
+            elevation: elevation,
+            mid2: mid2,
+            scale: scale,
+            viewportWidth: width,
+            viewportHeight: height
+        )
+    }
+}
+
+// MARK: - Structured JSON Blueprint Serializer (For MCP `get_sketch` & ezy3D AI!)
 
 public enum SketchBlueprintSerializer {
     public static func serializeJSON(document: SketchDocument) -> String {
+        if document.studioMode == .free2D {
+            return serializeFree2DJSON(document: document)
+        }
+        return serializeCAD25DJSON(document: document)
+    }
+
+    private static func serializeFree2DJSON(document: SketchDocument) -> String {
+        func r3(_ v: Double) -> Double { (v * 1000.0).rounded() / 1000.0 }
+        let pad = document.free2D
+
+        var sidePayloads: [[String: Any]] = []
+        for plane in pad.drawnSides {
+            let sheet = pad.sheet(for: plane)
+            let notesJSON: [[String: Any]] = sheet.notes.map { n in
+                [
+                    "text": n.text,
+                    "isDimension": n.isDimension,
+                    "positionNorm": [r3(n.position.x), r3(n.position.y)]
+                ]
+            }
+            let labeledArrows: [[String: Any]] = sheet.strokes
+                .filter { !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .map { s in
+                    [
+                        "kind": s.kind.rawValue,
+                        "label": s.label,
+                        "color": s.color.displayName
+                    ]
+                }
+
+            let rolesUsed: [String] = Free2DStrokeColor.allCases
+                .filter { c in sheet.strokes.contains(where: { $0.color == c }) }
+                .map { "\($0.displayName) = \($0.cadRoleMeaning)" }
+
+            var entry: [String: Any] = [
+                "view": plane.rawValue,
+                "displayName": plane.displayName,
+                "sideCaption": sheet.sideCaption,
+                "strokeCount": sheet.strokes.count,
+                "colorRolesUsed": rolesUsed,
+                "hasReferenceImage": sheet.referenceImage != nil,
+                "notes": notesJSON
+            ]
+            if let img = sheet.referenceImage {
+                entry["referenceImageFile"] = img.fileName
+            }
+            if !labeledArrows.isEmpty {
+                entry["labeledStrokes"] = labeledArrows
+            }
+            sidePayloads.append(entry)
+        }
+
+        let colorLegend: [String: String] = Dictionary(
+            uniqueKeysWithValues: Free2DStrokeColor.allCases.map { ($0.displayName, $0.cadRoleMeaning) }
+        )
+
+        var root: [String: Any] = [
+            "format": "ezy3d-sketch-me-2d-free-v1",
+            "mode": "2d_free_sketch",
+            "colorLegend": colorLegend,
+            "overallIdea": pad.overallIdea,
+            "sizePolicy": pad.sizePolicy.rawValue,
+            "sizePolicyGuidance": pad.sizePolicy.guidanceText,
+            "drawnSideCount": pad.drawnSides.count,
+            "drawnSides": pad.drawnSides.map(\.rawValue),
+            "totalStrokes": pad.totalStrokeCount,
+            "totalNotes": pad.totalNoteCount,
+            "referenceImageCount": pad.totalImageCount,
+            "sides": sidePayloads
+        ]
+        if let saved = document.savedForMCPAt {
+            root["savedForMCPAt"] = ISO8601DateFormatter().string(from: saved)
+        }
+
+        guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
+    }
+
+    private static func serializeCAD25DJSON(document: SketchDocument) -> String {
         func r2(_ v: Double) -> Double { (v * 100.0).rounded() / 100.0 }
 
         var sketchPayloads: [[String: Any]] = []

@@ -302,7 +302,7 @@ struct Ezy3DApplication: App {
                 .keyboardShortcut("\\", modifiers: .command)
                 .disabled(viewModel.evaluatedParts.isEmpty)
 
-                Button(viewModel.isSketchMeOpen ? "Close Sketch Me Studio" : "Sketch Me (2.5D Beta & Photo Studio)") {
+                Button(viewModel.isSketchMeOpen ? "Close Sketch Me Studio" : "Sketch Me (2D & 2.5D Beta Studio)") {
                     viewModel.toggleSketchMe()
                 }
                 .keyboardShortcut("k", modifiers: [.command, .shift])

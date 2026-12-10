@@ -125,7 +125,7 @@ struct SketchMeStudioView: View {
     @State private var quickConnKind: SketchConnectionKind = .screwFit
     @State private var quickConnLabel: String = ""
 
-    // 3D Angled View Orbit State (shared between mini corner card & full 3D Angled tab!)
+    // 3D Angled View Orbit & Direct 3D Drawing State (shared between mini corner card & full 3D Angled tab!)
     @State private var angledAzimuth: Double = -0.66
     @State private var angledElevation: Double = 0.48
     @State private var angledExplodeMM: Double = 0.0
@@ -133,6 +133,19 @@ struct SketchMeStudioView: View {
     @State private var angledShowImages: Bool = true
     @State private var angledShowConnections: Bool = true
     @State private var angledDragLast: CGPoint? = nil
+    @State private var angledDrawPlane: SketchViewPlane = .top
+    @State private var angledOrbitMode: Bool = false
+    @State private var frozenAngledCam: SketchAngledCamera? = nil
+    @State private var angledConnectStartPt: CGPoint? = nil
+    @State private var angledConnectEndPt: CGPoint? = nil
+
+    private var activeDrawingPlane: SketchViewPlane? {
+        switch activeTab {
+        case .ortho(let p): return p
+        case .angled3D:     return angledDrawPlane
+        case .board:        return nil
+        }
+    }
 
     // Multi-Sketch Board Drag State
     @State private var boardDragSketchID: UUID? = nil
@@ -159,6 +172,16 @@ struct SketchMeStudioView: View {
     }
 
     var body: some View {
+        Group {
+            if sketchDoc.studioMode == .free2D {
+                Free2DSketchWorkspaceView(viewModel: viewModel)
+            } else {
+                cad25DStudioBody
+            }
+        }
+    }
+
+    private var cad25DStudioBody: some View {
         VStack(spacing: 0) {
             topHeaderBar
             Divider()
@@ -198,27 +221,45 @@ struct SketchMeStudioView: View {
 
     private var topHeaderBar: some View {
         HStack(spacing: 10) {
-            // Studio Brand + 2.5D Beta Badge
-            HStack(spacing: 7) {
+            // Studio Brand + Instant 2D <-> 2.5D Beta Mode Switcher
+            HStack(spacing: 8) {
                 Image(systemName: "pencil.and.outline")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(.blue)
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 5) {
-                        Text("Sketch Me")
-                            .font(.system(size: 13, weight: .bold))
-                        Text("2.5D BETA")
-                            .font(.system(size: 8.5, weight: .heavy, design: .rounded))
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 1.5)
-                            .background(Color.orange.opacity(0.22), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.orange.opacity(0.55), lineWidth: 0.8))
+                Text("Sketch Me")
+                    .font(.system(size: 13, weight: .bold))
+
+                HStack(spacing: 2) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            viewModel.switchSketchStudioMode(to: .free2D)
+                        }
+                    } label: {
+                        Text("2D")
+                            .font(.system(size: 10, weight: .bold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            viewModel.switchSketchStudioMode(to: .cad25D)
+                        }
+                    } label: {
+                        Text("2.5D Beta")
+                            .font(.system(size: 10, weight: .bold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Color.orange.opacity(0.24), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.orange.opacity(0.65), lineWidth: 0.9))
                             .foregroundStyle(.orange)
                     }
-                    Text("Multi-Sketch & Photo Studio")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
                 }
+                .padding(2)
+                .background(Color.primary.opacity(0.08), in: Capsule())
             }
             .padding(.leading, 4)
 
@@ -589,16 +630,15 @@ struct SketchMeStudioView: View {
             }
             .buttonStyle(.plain)
 
-            if sketchDoc.sketches.count > 1 {
-                Button {
-                    deleteSketch(id: sketch.id)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary.opacity(0.7))
-                }
-                .buttonStyle(.plain)
+            Button {
+                deleteSketch(id: sketch.id)
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.red.opacity(0.78))
             }
+            .buttonStyle(.plain)
+            .help(sketchDoc.sketches.count > 1 ? "Delete \"\(sketch.name)\" (⌘Z to undo)" : "Clear \"\(sketch.name)\" (⌘Z to undo)")
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
@@ -615,6 +655,24 @@ struct SketchMeStudioView: View {
             activeSketchID = sketch.id
             selectedItemID = nil
             selectedConnectionID = nil
+        }
+        .contextMenu {
+            Button {
+                duplicateSketch(sketch)
+            } label: {
+                Label("Duplicate Sketch", systemImage: "plus.square.on.square")
+            }
+            Button {
+                clearSketchItems(id: sketch.id)
+            } label: {
+                Label("Clear Drawings", systemImage: "eraser")
+            }
+            Divider()
+            Button(role: .destructive) {
+                deleteSketch(id: sketch.id)
+            } label: {
+                Label(sketchDoc.sketches.count > 1 ? "Delete Sketch" : "Delete & Reset Sketch", systemImage: "trash")
+            }
         }
     }
 
@@ -912,90 +970,216 @@ struct SketchMeStudioView: View {
         .shadow(color: .black.opacity(0.28), radius: 14, y: 5)
     }
 
-    // MARK: - Full Interactive 3D Angled Multi-Side View
+    // MARK: - Full Interactive 3D Angled Multi-Side View (Orbit + Direct 3D Face Drawing!)
 
     private var fullAngled3DWorkspace: some View {
-        ZStack {
-            Canvas { ctx, sz in
-                drawAngled3DCanvas(
-                    context: &ctx,
-                    size: sz,
-                    azimuth: angledAzimuth,
-                    elevation: angledElevation,
-                    explodeMM: angledExplodeMM,
-                    showExtrusion: angledShowExtrusion,
-                    showImages: angledShowImages,
-                    showConnections: angledShowConnections,
-                    highlightPlane: nil,
-                    highlightSketchID: activeSketch.id
-                )
-            }
-            .background(Color(red: 0.09, green: 0.098, blue: 0.12))
-            .gesture(
-                DragGesture(minimumDistance: 2)
-                    .onChanged { value in
-                        if let last = angledDragLast {
-                            angledAzimuth += Double(value.location.x - last.x) * 0.009
-                            angledElevation = min(1.42, max(-1.32, angledElevation + Double(value.location.y - last.y) * 0.009))
-                        }
-                        angledDragLast = value.location
-                    }
-                    .onEnded { _ in angledDragLast = nil }
-            )
-
-            VStack {
-                HStack {
-                    Label("Drag anywhere to orbit · See every side's 2D drawing & cross-sketch arrows in 3D", systemImage: "rotate.3d")
-                        .font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.regularMaterial, in: Capsule())
-                    Spacer()
+        GeometryReader { geo in
+            let canvasSize = geo.size
+            ZStack {
+                Canvas { ctx, sz in
+                    drawAngled3DCanvas(
+                        context: &ctx,
+                        size: sz,
+                        azimuth: angledAzimuth,
+                        elevation: angledElevation,
+                        explodeMM: angledExplodeMM,
+                        showExtrusion: angledShowExtrusion,
+                        showImages: angledShowImages,
+                        showConnections: angledShowConnections,
+                        highlightPlane: angledDrawPlane,
+                        highlightSketchID: activeSketch.id,
+                        showActiveFaceGrid: !angledOrbitMode,
+                        includeLivePreview: true,
+                        cameraOverride: frozenAngledCam
+                    )
                 }
-                .padding(12)
+                .background(Color(red: 0.09, green: 0.098, blue: 0.12))
+                .gesture(angled3DDragGesture(canvasSize: canvasSize))
+                .onTapGesture { location in
+                    handleAngled3DTap(at: location, canvasSize: canvasSize)
+                }
+                .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
+                    handleDroppedImage(providers: providers, plane: angledDrawPlane)
+                }
 
-                Spacer()
+                if isDropTargeted {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.cyan, style: StrokeStyle(lineWidth: 2.5, dash: [8, 6]))
+                        .background(Color.cyan.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(
+                            Label("Drop Image onto \(angledDrawPlane.displayName) Face", systemImage: "photo.badge.plus")
+                                .font(.system(size: 15, weight: .bold))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .background(.regularMaterial, in: Capsule())
+                        )
+                        .padding(16)
+                }
 
-                HStack(spacing: 12) {
-                    // Quick Angle Presets
-                    HStack(spacing: 4) {
-                        angledPresetBtn("Iso Front", az: -0.66, el: 0.48)
-                        angledPresetBtn("Iso Back", az: 2.48, el: 0.48)
-                        angledPresetBtn("Right-Front", az: -1.18, el: 0.30)
-                        angledPresetBtn("Top-Angle", az: -0.52, el: 1.05)
-                    }
-
-                    Divider().frame(height: 16)
-
-                    Toggle("3D Volume", isOn: $angledShowExtrusion)
-                        .toggleStyle(.checkbox)
-                        .font(.system(size: 11))
-                    Toggle("Photos", isOn: $angledShowImages)
-                        .toggleStyle(.checkbox)
-                        .font(.system(size: 11))
-                    Toggle("Arrows", isOn: $angledShowConnections)
-                        .toggleStyle(.checkbox)
-                        .font(.system(size: 11))
-
-                    if sketchDoc.sketches.count > 1 {
-                        Divider().frame(height: 16)
-                        HStack(spacing: 5) {
-                            Text("Explode")
-                                .font(.system(size: 10.5, weight: .medium))
+                VStack(spacing: 8) {
+                    // Top Bar: Draw Face Selector + Angle Presets + View Toggles
+                    HStack(spacing: 8) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "square.on.square.dashed")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(.cyan)
+                                .padding(.leading, 4)
+                            Text("Draw Face:")
+                                .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(.secondary)
-                            Slider(value: $angledExplodeMM, in: 0...45)
-                                .frame(width: 85)
-                                .controlSize(.small)
+                            ForEach(SketchViewPlane.allCases) { p in
+                                let active = angledDrawPlane == p
+                                Button(p.displayName) {
+                                    angledDrawPlane = p
+                                    if angledOrbitMode { angledOrbitMode = false }
+                                }
+                                .font(.system(size: 10.5, weight: active ? .bold : .medium))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(active ? Color.cyan : Color.clear, in: Capsule())
+                                .foregroundStyle(active ? Color.black : Color.primary)
+                                .buttonStyle(.plain)
+                            }
                         }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(.regularMaterial, in: Capsule())
+
+                        Spacer()
+
+                        HStack(spacing: 8) {
+                            HStack(spacing: 3) {
+                                angledPresetBtn("Iso", az: -0.66, el: 0.48)
+                                angledPresetBtn("Back", az: 2.48, el: 0.48)
+                                angledPresetBtn("Right", az: -1.18, el: 0.30)
+                                angledPresetBtn("Top", az: -0.52, el: 1.05)
+                            }
+                            Divider().frame(height: 14)
+                            Toggle("Vol", isOn: $angledShowExtrusion)
+                                .toggleStyle(.checkbox)
+                                .font(.system(size: 10.5))
+                            Toggle("Img", isOn: $angledShowImages)
+                                .toggleStyle(.checkbox)
+                                .font(.system(size: 10.5))
+                            Toggle("→", isOn: $angledShowConnections)
+                                .toggleStyle(.checkbox)
+                                .font(.system(size: 10.5))
+                            if sketchDoc.sketches.count > 1 {
+                                Divider().frame(height: 14)
+                                HStack(spacing: 4) {
+                                    Text("Explode")
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                    Slider(value: $angledExplodeMM, in: 0...45)
+                                        .frame(width: 68)
+                                        .controlSize(.small)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.regularMaterial, in: Capsule())
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+
+                    // Live Drag Dimension HUD or Mode Hint
+                    if let hud = activeDragHUDText {
+                        Text("\(angledDrawPlane.shortLabel) · \(hud)")
+                            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(.regularMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(activeTool.accent.opacity(0.65), lineWidth: 1))
+                    } else {
+                        Text(
+                            angledOrbitMode
+                                ? "Orbit Mode — drag anywhere to rotate · pick a tool below to draw directly on \(angledDrawPlane.displayName)"
+                                : "Drawing on \(angledDrawPlane.displayName) face (\(activeSketch.name)) · hold ⌥ Option or tap Orbit to rotate"
+                        )
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 4)
+                        .background(.regularMaterial, in: Capsule())
+                    }
+
+                    Spacer()
+
+                    // Bottom Floating 3D Angled Tool Dock (Orbit + Full Drawing Tools!)
+                    angled3DToolDock
+                        .padding(.bottom, 12)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(.regularMaterial, in: Capsule())
-                .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
-                .padding(.bottom, 14)
             }
         }
+    }
+
+    private var angled3DToolDock: some View {
+        HStack(spacing: 3) {
+            Button {
+                angledOrbitMode = true
+                connectSourceRef = nil
+            } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: "rotate.3d")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text("Orbit")
+                        .font(.system(size: 9, weight: angledOrbitMode ? .bold : .medium))
+                }
+                .frame(minWidth: 44, minHeight: 36)
+                .padding(.horizontal, 4)
+                .background(
+                    angledOrbitMode ? Color.indigo.opacity(0.28) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(angledOrbitMode ? Color.indigo : Color.clear, lineWidth: 1.2)
+                )
+                .foregroundStyle(angledOrbitMode ? Color.indigo : Color.primary.opacity(0.88))
+            }
+            .buttonStyle(.plain)
+            .help("Drag anywhere to rotate the 3D Angled view (or hold ⌥ Option while using any draw tool)")
+
+            Divider().frame(height: 24).padding(.horizontal, 2)
+
+            ForEach(SketchDrawTool.allCases.filter { $0 != .ruler }) { tool in
+                let isSelected = !angledOrbitMode && activeTool == tool
+                Button {
+                    angledOrbitMode = false
+                    activeTool = tool
+                    connectSourceRef = nil
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: tool.icon)
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(tool.label)
+                            .font(.system(size: 9, weight: isSelected ? .bold : .medium))
+                            .lineLimit(1)
+                    }
+                    .frame(minWidth: 42, minHeight: 36)
+                    .padding(.horizontal, 4)
+                    .background(
+                        isSelected ? tool.accent.opacity(0.24) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(isSelected ? tool.accent : Color.clear, lineWidth: 1.2)
+                    )
+                    .foregroundStyle(isSelected ? tool.accent : Color.primary.opacity(0.88))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.26), radius: 14, y: 5)
     }
 
     private func angledPresetBtn(_ title: String, az: Double, el: Double) -> some View {
@@ -1104,6 +1288,17 @@ struct SketchMeStudioView: View {
                     .font(.system(size: 12.5, weight: .bold))
                     .lineLimit(1)
                 Spacer()
+                Button {
+                    deleteSketch(id: sketch.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.red.opacity(0.8))
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help(sketchDoc.sketches.count > 1 ? "Delete Sketch (⌘Z to undo)" : "Clear Sketch (⌘Z to undo)")
+
                 // Drag-to-connect purple handle
                 Circle()
                     .fill(Color.purple)
@@ -1239,8 +1434,8 @@ struct SketchMeStudioView: View {
     private var rightInspectorPanel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                // 1. REFERENCE IMAGE SECTION (Always prominent on orthographic views!)
-                if let plane = activeTab.orthoPlane {
+                // 1. REFERENCE IMAGE SECTION (Always accessible on Ortho & 3D Angled views!)
+                if let plane = activeDrawingPlane {
                     referenceImageInspectorSection(plane: plane)
                     Divider()
                 }
@@ -1746,6 +1941,33 @@ struct SketchMeStudioView: View {
             .font(.system(size: 10.5))
             .lineLimit(2...3)
 
+            // Duplicate / Delete Active Sketch Actions
+            HStack(spacing: 6) {
+                Button {
+                    duplicateSketch(s)
+                } label: {
+                    Label("Duplicate", systemImage: "plus.square.on.square")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    deleteSketch(id: s.id)
+                } label: {
+                    Label(sketchDoc.sketches.count > 1 ? "Delete Sketch" : "Clear Sketch", systemImage: "trash")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(Color.red.opacity(0.15), in: RoundedRectangle(cornerRadius: 7))
+                        .foregroundStyle(.red)
+                }
+                .buttonStyle(.plain)
+                .help("Delete or reset this sketch (100% undoable with ⌘Z)")
+            }
+
             Divider()
 
             Text("DRAWING OPTIONS")
@@ -1889,7 +2111,7 @@ struct SketchMeStudioView: View {
                 Spacer()
                 Button("Cancel") { pendingNoteUV = nil }
                 Button("Add Note") {
-                    if let uv = pendingNoteUV, let plane = activeTab.orthoPlane {
+                    if let uv = pendingNoteUV, let plane = activeDrawingPlane {
                         let txt = noteDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
                         let item = SketchItem(
                             plane: plane,
@@ -2176,60 +2398,26 @@ struct SketchMeStudioView: View {
         showImages: Bool,
         showConnections: Bool,
         highlightPlane: SketchViewPlane?,
-        highlightSketchID: UUID
+        highlightSketchID: UUID,
+        showActiveFaceGrid: Bool = false,
+        includeLivePreview: Bool = false,
+        cameraOverride: SketchAngledCamera? = nil
     ) {
-        let cosA = cos(azimuth), sinA = sin(azimuth)
-        let cosE = cos(elevation), sinE = sin(elevation)
+        let cam = cameraOverride ?? SketchAngledCamera.fit(
+            document: sketchDoc,
+            azimuth: azimuth,
+            elevation: elevation,
+            explodeMM: explodeMM,
+            width: Double(size.width),
+            height: Double(size.height)
+        )
 
-        func projectRaw(_ p: SIMD3<Double>) -> SIMD2<Double> {
-            let x1 = p.x * cosA - p.y * sinA
-            let y1 = p.x * sinA + p.y * cosA
-            return SIMD2(x1, p.z * cosE - y1 * sinE)
+        func toScreen(_ p3: SIMD3<Double>) -> CGPoint {
+            let s = cam.toScreen(p3)
+            return CGPoint(x: s.x, y: s.y)
         }
 
         let visibleSketches = sketchDoc.sketches.filter(\.isVisible)
-        let centroid = visibleSketches.isEmpty
-            ? SIMD3<Double>.zero
-            : visibleSketches.reduce(SIMD3<Double>.zero) { $0 + $1.offsetMM } / Double(visibleSketches.count)
-
-        func explodedOffset(for sketch: SketchLayer, index: Int) -> SIMD3<Double> {
-            guard explodeMM > 0.1, visibleSketches.count > 1 else { return sketch.offsetMM }
-            let delta = sketch.offsetMM - centroid
-            if simd_length(delta) > 1.0 {
-                return sketch.offsetMM + simd_normalize(delta) * explodeMM
-            }
-            let spread = (Double(index) - Double(visibleSketches.count - 1) * 0.5) * explodeMM
-            return sketch.offsetMM + SIMD3(spread, 0, 0)
-        }
-
-        var allProj: [SIMD2<Double>] = []
-        for (idx, s) in visibleSketches.enumerated() {
-            let lb = s.estimatedLocalBounds3D()
-            let off = explodedOffset(for: s, index: idx)
-            let mn = lb.min + off, mx = lb.max + off
-            for x in [mn.x, mx.x] {
-                for y in [mn.y, mx.y] {
-                    for z in [mn.z, mx.z] {
-                        allProj.append(projectRaw(SIMD3(x, y, z)))
-                    }
-                }
-            }
-        }
-        if allProj.isEmpty { allProj = [SIMD2(-40, -30), SIMD2(40, 30)] }
-        var mn2 = allProj[0], mx2 = allProj[0]
-        for p in allProj { mn2 = SIMD2(min(mn2.x, p.x), min(mn2.y, p.y)); mx2 = SIMD2(max(mx2.x, p.x), max(mx2.y, p.y)) }
-        let spanX = max(25.0, (mx2.x - mn2.x) * 1.38)
-        let spanY = max(25.0, (mx2.y - mn2.y) * 1.38)
-        let mid2 = (mn2 + mx2) * 0.5
-        let scale = min(Double(size.width) / spanX, Double(size.height) / spanY)
-
-        func toScreen(_ p3: SIMD3<Double>) -> CGPoint {
-            let p2 = projectRaw(p3)
-            return CGPoint(
-                x: size.width * 0.5 + CGFloat((p2.x - mid2.x) * scale),
-                y: size.height * 0.5 - CGFloat((p2.y - mid2.y) * scale)
-            )
-        }
 
         // Subtle Z=0 print bed floor grid in 3D!
         var floorGrid = Path()
@@ -2244,7 +2432,7 @@ struct SketchMeStudioView: View {
         // Draw each Sketch's 3D bounding faces + projected 2D strokes on every side!
         for (idx, sketch) in visibleSketches.enumerated() {
             let lb = sketch.estimatedLocalBounds3D()
-            let off = explodedOffset(for: sketch, index: idx)
+            let off = SketchAngledCamera.explodedOffset(for: sketch, index: idx, visibleSketches: visibleSketches, explodeMM: explodeMM)
             let mn = lb.min + off
             let mx = lb.max + off
             let rgba = sketch.color.rgba
@@ -2258,7 +2446,6 @@ struct SketchMeStudioView: View {
                 SIMD3(mx.x, mx.y, mx.z), SIMD3(mn.x, mx.y, mx.z)
             ].map(toScreen)
 
-            // Translucent 3D box volume hint
             if showExtrusion {
                 let faces = [[0,1,2,3],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]
                 for f in faces {
@@ -2272,7 +2459,6 @@ struct SketchMeStudioView: View {
                 }
             }
 
-            // Highlight currently active orthographic face plane (helps orient instantly!)
             if isFocus, let hp = highlightPlane {
                 let faceQuad: [Int]
                 switch hp {
@@ -2287,17 +2473,47 @@ struct SketchMeStudioView: View {
                 hpPath.move(to: corners[faceQuad[0]])
                 for k in faceQuad.dropFirst() { hpPath.addLine(to: corners[k]) }
                 hpPath.closeSubpath()
-                context.fill(hpPath, with: .color(.cyan.opacity(0.11)))
-                context.stroke(hpPath, with: .color(.cyan.opacity(0.65)), lineWidth: 1.4)
+                context.fill(hpPath, with: .color(.cyan.opacity(showActiveFaceGrid ? 0.14 : 0.10)))
+                context.stroke(hpPath, with: .color(.cyan.opacity(0.75)), lineWidth: showActiveFaceGrid ? 1.8 : 1.4)
+
+                if showActiveFaceGrid {
+                    let depth = sketch.faceDepthAlongNormal(for: hp, localBounds: lb)
+                    let uRange: (Double, Double)
+                    let vRange: (Double, Double)
+                    switch hp {
+                    case .top, .bottom:
+                        uRange = (lb.min.x, lb.max.x)
+                        vRange = (lb.min.y, lb.max.y)
+                    case .front, .back:
+                        uRange = (lb.min.x, lb.max.x)
+                        vRange = (lb.min.z, lb.max.z)
+                    case .right, .left:
+                        uRange = (lb.min.y, lb.max.y)
+                        vRange = (lb.min.z, lb.max.z)
+                    }
+                    let step = max(5.0, sketchDoc.canvasGridMM * 2.0)
+                    var faceGrid = Path()
+                    var gu = ceil(uRange.0 / step) * step
+                    while gu < uRange.1 {
+                        faceGrid.move(to: toScreen(hp.point3D(uv: SIMD2(gu, vRange.0), depthAlongNormal: depth) + off))
+                        faceGrid.addLine(to: toScreen(hp.point3D(uv: SIMD2(gu, vRange.1), depthAlongNormal: depth) + off))
+                        gu += step
+                    }
+                    var gv = ceil(vRange.0 / step) * step
+                    while gv < vRange.1 {
+                        faceGrid.move(to: toScreen(hp.point3D(uv: SIMD2(uRange.0, gv), depthAlongNormal: depth) + off))
+                        faceGrid.addLine(to: toScreen(hp.point3D(uv: SIMD2(uRange.1, gv), depthAlongNormal: depth) + off))
+                        gv += step
+                    }
+                    context.stroke(faceGrid, with: .color(.cyan.opacity(0.24)), lineWidth: 0.75)
+                }
             }
 
-            // Wireframe cube edges
             let edges = [(0,1),(1,2),(2,3),(3,0),(4,5),(5,6),(6,7),(7,4),(0,4),(1,5),(2,6),(3,7)]
             var wire = Path()
             for (a, b) in edges { wire.move(to: corners[a]); wire.addLine(to: corners[b]) }
             context.stroke(wire, with: .color(tint.opacity(isFocus ? 0.45 : 0.25)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
 
-            // Show reference image frame planes in 3D when toggled!
             if showImages {
                 for plane in SketchViewPlane.allCases {
                     if let refImg = sketch.referenceImage(for: plane), refImg.isVisible {
@@ -2319,7 +2535,6 @@ struct SketchMeStudioView: View {
                 }
             }
 
-            // Project EVERY 2D shape onto its exact 3D face plane!
             for item in sketch.items {
                 let sampled = item.geometry.sampledOutline(circleSegments: 24)
                 guard sampled.points.count >= 2 else { continue }
@@ -2327,18 +2542,21 @@ struct SketchMeStudioView: View {
                 let scr = sampled.points.map { toScreen(item.plane.point3D(uv: $0, depthAlongNormal: depth) + off) }
                 let c = item.kind.colorRGBA
                 let col = Color(red: c.r, green: c.g, blue: c.b)
+                let isSel = (selectedItemID == item.id && isFocus)
 
                 var p = Path()
                 p.move(to: scr[0])
                 for pt in scr.dropFirst() { p.addLine(to: pt) }
                 if sampled.isClosed {
                     p.closeSubpath()
-                    ctxFill(&context, path: p, color: col.opacity(item.kind == .solid ? 0.22 : 0.14))
+                    ctxFill(&context, path: p, color: col.opacity(isSel ? 0.34 : (item.kind == .solid ? 0.22 : 0.14)))
                 }
                 context.stroke(
                     p,
-                    with: .color(col.opacity(isFocus ? 0.96 : 0.65)),
-                    style: item.kind == .hole ? StrokeStyle(lineWidth: 1.5, dash: [4, 3]) : StrokeStyle(lineWidth: item.kind == .hinge ? 2.6 : 1.7)
+                    with: .color(isSel ? Color.white : col.opacity(isFocus ? 0.96 : 0.65)),
+                    style: item.kind == .hole
+                        ? StrokeStyle(lineWidth: isSel ? 2.4 : 1.5, dash: [4, 3])
+                        : StrokeStyle(lineWidth: item.kind == .hinge ? 2.8 : (isSel ? 2.5 : 1.7))
                 )
             }
 
@@ -2348,23 +2566,404 @@ struct SketchMeStudioView: View {
             }
         }
 
-        // Draw 3D Cross-Sketch Connection Arrows!
         if showConnections {
             for (idx, conn) in sketchDoc.connections.enumerated() {
                 guard let fromIdx = visibleSketches.firstIndex(where: { $0.id == conn.fromSketchID }),
                       let toIdx = visibleSketches.firstIndex(where: { $0.id == conn.toSketchID }) else { continue }
                 let fromS = visibleSketches[fromIdx]
                 let toS = visibleSketches[toIdx]
-                let pA3 = fromS.worldPoint3D(for: conn.fromItemID) - fromS.offsetMM + explodedOffset(for: fromS, index: fromIdx)
-                let pB3 = toS.worldPoint3D(for: conn.toItemID) - toS.offsetMM + explodedOffset(for: toS, index: toIdx)
+                let pA3 = fromS.worldPoint3D(for: conn.fromItemID) - fromS.offsetMM + SketchAngledCamera.explodedOffset(for: fromS, index: fromIdx, visibleSketches: visibleSketches, explodeMM: explodeMM)
+                let pB3 = toS.worldPoint3D(for: conn.toItemID) - toS.offsetMM + SketchAngledCamera.explodedOffset(for: toS, index: toIdx, visibleSketches: visibleSketches, explodeMM: explodeMM)
                 drawSwiftUIArrow(
                     ctx: &context,
                     from: toScreen(pA3),
                     to: toScreen(pB3),
-                    color: .purple,
+                    color: selectedConnectionID == conn.id ? .pink : .purple,
                     label: size.width > 260 ? "[\(idx + 1)] \(conn.resolvedLabel(in: sketchDoc))" : nil
                 )
             }
+        }
+
+        // Live 3D Perspective Rubber-Band Drawing Preview on `angledDrawPlane`!
+        if includeLivePreview {
+            if activeTool == .connect, let a = angledConnectStartPt, let b = angledConnectEndPt {
+                drawSwiftUIArrow(ctx: &context, from: a, to: b, color: .purple, label: "Connect →")
+            } else if let sUV = dragStartUV, let cUV = dragCurrentUV,
+                      let focusIdx = visibleSketches.firstIndex(where: { $0.id == highlightSketchID }) {
+                let sketch = visibleSketches[focusIdx]
+                let lb = sketch.estimatedLocalBounds3D()
+                let off = SketchAngledCamera.explodedOffset(for: sketch, index: focusIdx, visibleSketches: visibleSketches, explodeMM: explodeMM)
+                let depth = sketch.faceDepthAlongNormal(for: angledDrawPlane, localBounds: lb)
+                func facePt(_ uv: SIMD2<Double>) -> CGPoint {
+                    toScreen(angledDrawPlane.point3D(uv: uv, depthAlongNormal: depth) + off)
+                }
+
+                let previewGeom: SketchShapeGeometry? = {
+                    switch activeTool {
+                    case .solidRect:
+                        let w = max(0.5, abs(cUV.x - sUV.x)), h = max(0.5, abs(cUV.y - sUV.y))
+                        return .rectangle(center: (sUV + cUV) * 0.5, size: SIMD2(w, h), cornerRadius: 0)
+                    case .solidCircle, .hole, .screwHole, .screw, .gear:
+                        let d = max(1.0, hypot(cUV.x - sUV.x, cUV.y - sUV.y) * 2.0)
+                        return .circle(center: sUV, diameter: d)
+                    case .solidFreehand:
+                        return freehandPointsUV.count >= 2 ? .polygon(points: freehandPointsUV, isClosed: false) : nil
+                    case .hinge:
+                        return .line(start: sUV, end: cUV)
+                    default:
+                        return nil
+                    }
+                }()
+
+                if let geom = previewGeom {
+                    let sampled = geom.sampledOutline(circleSegments: 32)
+                    if sampled.points.count >= 2 {
+                        let pts = sampled.points.map(facePt)
+                        var p = Path()
+                        p.move(to: pts[0])
+                        for pt in pts.dropFirst() { p.addLine(to: pt) }
+                        if sampled.isClosed {
+                            p.closeSubpath()
+                            context.fill(p, with: .color(activeTool.accent.opacity(0.24)))
+                        }
+                        context.stroke(p, with: .color(activeTool.accent), lineWidth: 2.3)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 3D Angled Direct Drawing & Orbit Gestures
+
+    private func angledActiveWorldOffset() -> SIMD3<Double> {
+        let visibleSketches = sketchDoc.sketches.filter(\.isVisible)
+        if let idx = visibleSketches.firstIndex(where: { $0.id == activeSketch.id }) {
+            return SketchAngledCamera.explodedOffset(for: activeSketch, index: idx, visibleSketches: visibleSketches, explodeMM: angledExplodeMM)
+        }
+        return activeSketch.offsetMM
+    }
+
+    private func angled3DDragGesture(canvasSize: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { val in
+                let isOptionOrbit = NSEvent.modifierFlags.contains(.option)
+                if angledOrbitMode || isOptionOrbit {
+                    frozenAngledCam = nil
+                    if let last = angledDragLast {
+                        angledAzimuth += Double(val.location.x - last.x) * 0.009
+                        angledElevation = min(1.42, max(-1.32, angledElevation + Double(val.location.y - last.y) * 0.009))
+                    }
+                    angledDragLast = val.location
+                    return
+                }
+
+                let cam: SketchAngledCamera
+                if let existing = frozenAngledCam {
+                    cam = existing
+                } else {
+                    let fresh = SketchAngledCamera.fit(
+                        document: sketchDoc,
+                        azimuth: angledAzimuth,
+                        elevation: angledElevation,
+                        explodeMM: angledExplodeMM,
+                        width: Double(canvasSize.width),
+                        height: Double(canvasSize.height)
+                    )
+                    frozenAngledCam = fresh
+                    cam = fresh
+                }
+
+                if activeTool == .connect {
+                    if angledConnectStartPt == nil {
+                        angledConnectStartPt = val.startLocation
+                        connectSourceRef = hitTest3DAngled(at: val.startLocation, camera: cam)
+                    }
+                    angledConnectEndPt = val.location
+                    return
+                }
+
+                let lb = activeSketch.estimatedLocalBounds3D()
+                let off = angledActiveWorldOffset()
+                let depth = activeSketch.faceDepthAlongNormal(for: angledDrawPlane, localBounds: lb)
+                guard let rawStart = cam.rayIntersectPlane(
+                    screenPt: SIMD2(Double(val.startLocation.x), Double(val.startLocation.y)),
+                    plane: angledDrawPlane,
+                    depthAlongNormal: depth,
+                    sketchWorldOffset: off
+                ), let rawCurr = cam.rayIntersectPlane(
+                    screenPt: SIMD2(Double(val.location.x), Double(val.location.y)),
+                    plane: angledDrawPlane,
+                    depthAlongNormal: depth,
+                    sketchWorldOffset: off
+                ) else {
+                    frozenAngledCam = nil
+                    if let last = angledDragLast {
+                        angledAzimuth += Double(val.location.x - last.x) * 0.009
+                        angledElevation = min(1.42, max(-1.32, angledElevation + Double(val.location.y - last.y) * 0.009))
+                    }
+                    angledDragLast = val.location
+                    return
+                }
+
+                let sUV = activeTool == .solidFreehand ? rawStart : snappedUV(rawStart)
+                let cUV = activeTool == .solidFreehand ? rawCurr : snappedUV(rawCurr)
+
+                if dragStartUV == nil {
+                    dragStartUV = sUV
+                    if activeTool == .select {
+                        if let hit = hitTestItem(at: rawStart, plane: angledDrawPlane, in: activeSketch) {
+                            selectedItemID = hit.id
+                            selectedConnectionID = nil
+                            movingItemOrigin = hit.geometry
+                            viewModel.recordSketchUndo()
+                        } else {
+                            movingItemOrigin = nil
+                        }
+                    } else if activeTool == .solidFreehand {
+                        freehandPointsUV = [rawStart]
+                    }
+                }
+
+                dragCurrentUV = cUV
+
+                if activeTool == .select {
+                    if let itemID = selectedItemID, let orig = movingItemOrigin {
+                        let delta = snappedUV(rawCurr) - snappedUV(rawStart)
+                        var moved = orig
+                        moved.translate(by: delta)
+                        viewModel.updateSketchStudio(recordUndo: false) { doc in
+                            if let idx = doc.sketches[activeSketchIndex].items.firstIndex(where: { $0.id == itemID }) {
+                                doc.sketches[activeSketchIndex].items[idx].geometry = moved
+                            }
+                        }
+                    } else {
+                        if let last = angledDragLast {
+                            angledAzimuth += Double(val.location.x - last.x) * 0.009
+                            angledElevation = min(1.42, max(-1.32, angledElevation + Double(val.location.y - last.y) * 0.009))
+                        }
+                        angledDragLast = val.location
+                        frozenAngledCam = nil
+                    }
+                } else if activeTool == .solidFreehand {
+                    freehandPointsUV.append(rawCurr)
+                }
+            }
+            .onEnded { val in
+                let usedCam = frozenAngledCam
+                defer {
+                    angledDragLast = nil
+                    frozenAngledCam = nil
+                    dragStartUV = nil
+                    dragCurrentUV = nil
+                    freehandPointsUV = []
+                    movingItemOrigin = nil
+                    connectSourceRef = nil
+                    angledConnectStartPt = nil
+                    angledConnectEndPt = nil
+                }
+
+                if angledOrbitMode || NSEvent.modifierFlags.contains(.option) { return }
+
+                if activeTool == .connect, let cam = usedCam {
+                    let src = connectSourceRef ?? (activeSketch.id, nil)
+                    let dst = hitTest3DAngled(at: val.location, camera: cam) ?? (activeSketch.id, nil)
+                    if src.sketchID == dst.sketchID && src.itemID == dst.itemID { return }
+                    let srcItem = sketchDoc.item(sketchID: src.sketchID, itemID: src.itemID)
+                    let dstItem = sketchDoc.item(sketchID: dst.sketchID, itemID: dst.itemID)
+                    let inferred = SketchConnectionKind.infer(from: srcItem, to: dstItem)
+                    let conn = SketchConnection(
+                        kind: inferred,
+                        fromSketchID: src.sketchID,
+                        fromItemID: src.itemID,
+                        toSketchID: dst.sketchID,
+                        toItemID: dst.itemID,
+                        viewPlane: nil
+                    )
+                    viewModel.updateSketchStudio { $0.connections.append(conn) }
+                    selectedConnectionID = conn.id
+                    selectedItemID = nil
+                    viewModel.showToast("Connected in 3D: \(inferred.displayName) ✓")
+                    return
+                }
+
+                guard let sUV = dragStartUV, let cUV = dragCurrentUV else { return }
+                commitDrawnItem(tool: activeTool, plane: angledDrawPlane, sUV: sUV, cUV: cUV, freehand: freehandPointsUV)
+            }
+    }
+
+    private func handleAngled3DTap(at pt: CGPoint, canvasSize: CGSize) {
+        let cam = SketchAngledCamera.fit(
+            document: sketchDoc,
+            azimuth: angledAzimuth,
+            elevation: angledElevation,
+            explodeMM: angledExplodeMM,
+            width: Double(canvasSize.width),
+            height: Double(canvasSize.height)
+        )
+
+        if !angledOrbitMode && activeTool == .note {
+            let lb = activeSketch.estimatedLocalBounds3D()
+            let depth = activeSketch.faceDepthAlongNormal(for: angledDrawPlane, localBounds: lb)
+            if let uv = cam.rayIntersectPlane(
+                screenPt: SIMD2(Double(pt.x), Double(pt.y)),
+                plane: angledDrawPlane,
+                depthAlongNormal: depth,
+                sketchWorldOffset: angledActiveWorldOffset()
+            ) {
+                pendingNoteUV = snappedUV(uv)
+            }
+            return
+        }
+
+        if let hit = hitTest3DAngled(at: pt, camera: cam) {
+            activeSketchID = hit.sketchID
+            selectedItemID = hit.itemID
+            selectedConnectionID = nil
+            if let item = sketchDoc.item(sketchID: hit.sketchID, itemID: hit.itemID) {
+                angledDrawPlane = item.plane
+            }
+        } else {
+            selectedItemID = nil
+            selectedConnectionID = nil
+        }
+    }
+
+    private func hitTest3DAngled(at pt: CGPoint, camera: SketchAngledCamera) -> (sketchID: UUID, itemID: UUID?)? {
+        let visibleSketches = sketchDoc.sketches.filter(\.isVisible)
+        var bestDist: Double = 28.0
+        var bestMatch: (UUID, UUID?)? = nil
+
+        for (idx, sketch) in visibleSketches.enumerated() {
+            let lb = sketch.estimatedLocalBounds3D()
+            let off = SketchAngledCamera.explodedOffset(for: sketch, index: idx, visibleSketches: visibleSketches, explodeMM: angledExplodeMM)
+            for item in sketch.items {
+                let depth = sketch.faceDepthAlongNormal(for: item.plane, localBounds: lb) + item.planeOffsetMM
+                let center3 = item.plane.point3D(uv: item.geometry.center2D, depthAlongNormal: depth) + off
+                let scr = camera.toScreen(center3)
+                let d = hypot(Double(pt.x) - scr.x, Double(pt.y) - scr.y)
+                if d < bestDist {
+                    bestDist = d
+                    bestMatch = (sketch.id, item.id)
+                }
+            }
+            let boxScr = camera.toScreen(lb.center + off)
+            let boxD = hypot(Double(pt.x) - boxScr.x, Double(pt.y) - boxScr.y)
+            if bestMatch == nil && boxD < 52.0 {
+                bestMatch = (sketch.id, nil)
+            }
+        }
+        return bestMatch
+    }
+
+    private func commitDrawnItem(
+        tool: SketchDrawTool,
+        plane: SketchViewPlane,
+        sUV: SIMD2<Double>,
+        cUV: SIMD2<Double>,
+        freehand: [SIMD2<Double>]
+    ) {
+        switch tool {
+        case .solidRect:
+            let w = abs(cUV.x - sUV.x), h = abs(cUV.y - sUV.y)
+            guard w >= 1.5 && h >= 1.5 else { return }
+            appendItem(SketchItem(
+                plane: plane,
+                kind: .solid,
+                geometry: .rectangle(center: (sUV + cUV) * 0.5, size: SIMD2(w, h), cornerRadius: 0),
+                thicknessMM: activeSketch.defaultThicknessMM
+            ))
+
+        case .solidCircle:
+            let d = max(2.0, hypot(cUV.x - sUV.x, cUV.y - sUV.y) * 2.0)
+            appendItem(SketchItem(
+                plane: plane,
+                kind: .solid,
+                geometry: .circle(center: sUV, diameter: d),
+                thicknessMM: activeSketch.defaultThicknessMM
+            ))
+
+        case .solidFreehand:
+            guard freehand.count >= 3 else { return }
+            let geom = SketchAutoSnap.classify(
+                points: freehand,
+                preferClosed: true,
+                enableShapeSnap: sketchDoc.autoSnapFreehand
+            )
+            appendItem(SketchItem(
+                plane: plane,
+                kind: .solid,
+                geometry: geom,
+                thicknessMM: activeSketch.defaultThicknessMM
+            ))
+
+        case .hole:
+            let d = max(2.0, hypot(cUV.x - sUV.x, cUV.y - sUV.y) * 2.0)
+            appendItem(SketchItem(
+                plane: plane,
+                kind: .hole,
+                geometry: .circle(center: sUV, diameter: d),
+                thicknessMM: activeSketch.defaultThicknessMM,
+                isThrough: true
+            ))
+
+        case .screwHole:
+            let d = max(2.5, hypot(cUV.x - sUV.x, cUV.y - sUV.y) * 2.0)
+            let nearest = nearestMetricSize(forDiameter: d)
+            appendItem(SketchItem(
+                plane: plane,
+                kind: .screwHole,
+                geometry: .circle(center: sUV, diameter: nearest.clearanceDiameterMM),
+                thicknessMM: activeSketch.defaultThicknessMM,
+                isThrough: true,
+                metricSize: nearest,
+                screwHoleStyle: nearest.supportsDirectPrintedThread ? .printedThread : .clearance,
+                threadPitchMM: max(0.8, nearest.isoPitchMM)
+            ))
+
+        case .screw:
+            let d = max(2.5, hypot(cUV.x - sUV.x, cUV.y - sUV.y) * 2.0)
+            let nearest = nearestMetricSize(forDiameter: d)
+            appendItem(SketchItem(
+                plane: plane,
+                kind: .screw,
+                geometry: .circle(center: sUV, diameter: nearest.nominalDiameterMM),
+                thicknessMM: 16.0,
+                metricSize: nearest,
+                threadPitchMM: max(0.8, nearest.isoPitchMM),
+                screwLengthMM: max(10.0, activeSketch.defaultThicknessMM + 4.0)
+            ))
+
+        case .gear:
+            let pitchD = max(12.0, hypot(cUV.x - sUV.x, cUV.y - sUV.y) * 2.0)
+            let mod = 1.5
+            let teeth = max(10, min(60, Int((pitchD / mod).rounded())))
+            appendItem(SketchItem(
+                plane: plane,
+                kind: .gear,
+                geometry: .circle(center: sUV, diameter: Double(teeth) * mod),
+                thicknessMM: min(14.0, max(6.0, activeSketch.defaultThicknessMM * 0.6)),
+                gearTeeth: teeth,
+                gearModuleMM: mod,
+                gearStyle: .herringbone,
+                gearBoreMM: 5.0
+            ))
+
+        case .hinge:
+            guard hypot(cUV.x - sUV.x, cUV.y - sUV.y) >= 8.0 else { return }
+            appendItem(SketchItem(
+                plane: plane,
+                kind: .hinge,
+                geometry: .line(start: sUV, end: cUV),
+                hingeKnuckles: 5,
+                hingeBarrelDiameterMM: 6.5,
+                hingeClearanceMM: 0.35
+            ))
+
+        case .note:
+            pendingNoteUV = cUV
+
+        default:
+            break
         }
     }
 
@@ -2469,109 +3068,8 @@ struct SketchMeStudioView: View {
                         canvasPan = CGSize(width: canvasPan.width + val.translation.width, height: canvasPan.height + val.translation.height)
                     }
 
-                case .solidRect:
-                    let w = abs(cUV.x - sUV.x), h = abs(cUV.y - sUV.y)
-                    guard w >= 1.5 && h >= 1.5 else { return }
-                    let item = SketchItem(
-                        plane: plane,
-                        kind: .solid,
-                        geometry: .rectangle(center: (sUV + cUV) * 0.5, size: SIMD2(w, h), cornerRadius: 0),
-                        thicknessMM: activeSketch.defaultThicknessMM
-                    )
-                    appendItem(item)
-
-                case .solidCircle:
-                    let d = max(2.0, hypot(cUV.x - sUV.x, cUV.y - sUV.y) * 2.0)
-                    let item = SketchItem(
-                        plane: plane,
-                        kind: .solid,
-                        geometry: .circle(center: sUV, diameter: d),
-                        thicknessMM: activeSketch.defaultThicknessMM
-                    )
-                    appendItem(item)
-
-                case .solidFreehand:
-                    guard freehandPointsUV.count >= 3 else { return }
-                    let geom = SketchAutoSnap.classify(
-                        points: freehandPointsUV,
-                        preferClosed: true,
-                        enableShapeSnap: sketchDoc.autoSnapFreehand
-                    )
-                    let item = SketchItem(
-                        plane: plane,
-                        kind: .solid,
-                        geometry: geom,
-                        thicknessMM: activeSketch.defaultThicknessMM
-                    )
-                    appendItem(item)
-
-                case .hole:
-                    let d = max(2.0, hypot(cUV.x - sUV.x, cUV.y - sUV.y) * 2.0)
-                    let item = SketchItem(
-                        plane: plane,
-                        kind: .hole,
-                        geometry: .circle(center: sUV, diameter: d),
-                        thicknessMM: activeSketch.defaultThicknessMM,
-                        isThrough: true
-                    )
-                    appendItem(item)
-
-                case .screwHole:
-                    let d = max(2.5, hypot(cUV.x - sUV.x, cUV.y - sUV.y) * 2.0)
-                    let nearest = nearestMetricSize(forDiameter: d)
-                    let item = SketchItem(
-                        plane: plane,
-                        kind: .screwHole,
-                        geometry: .circle(center: sUV, diameter: nearest.clearanceDiameterMM),
-                        thicknessMM: activeSketch.defaultThicknessMM,
-                        isThrough: true,
-                        metricSize: nearest,
-                        screwHoleStyle: nearest.supportsDirectPrintedThread ? .printedThread : .clearance,
-                        threadPitchMM: max(0.8, nearest.isoPitchMM)
-                    )
-                    appendItem(item)
-
-                case .screw:
-                    let d = max(2.5, hypot(cUV.x - sUV.x, cUV.y - sUV.y) * 2.0)
-                    let nearest = nearestMetricSize(forDiameter: d)
-                    let item = SketchItem(
-                        plane: plane,
-                        kind: .screw,
-                        geometry: .circle(center: sUV, diameter: nearest.nominalDiameterMM),
-                        thicknessMM: 16.0,
-                        metricSize: nearest,
-                        threadPitchMM: max(0.8, nearest.isoPitchMM),
-                        screwLengthMM: max(10.0, activeSketch.defaultThicknessMM + 4.0)
-                    )
-                    appendItem(item)
-
-                case .gear:
-                    let pitchD = max(12.0, hypot(cUV.x - sUV.x, cUV.y - sUV.y) * 2.0)
-                    let mod = 1.5
-                    let teeth = max(10, min(60, Int((pitchD / mod).rounded())))
-                    let item = SketchItem(
-                        plane: plane,
-                        kind: .gear,
-                        geometry: .circle(center: sUV, diameter: Double(teeth) * mod),
-                        thicknessMM: min(14.0, max(6.0, activeSketch.defaultThicknessMM * 0.6)),
-                        gearTeeth: teeth,
-                        gearModuleMM: mod,
-                        gearStyle: .herringbone,
-                        gearBoreMM: 5.0
-                    )
-                    appendItem(item)
-
-                case .hinge:
-                    guard hypot(cUV.x - sUV.x, cUV.y - sUV.y) >= 8.0 else { return }
-                    let item = SketchItem(
-                        plane: plane,
-                        kind: .hinge,
-                        geometry: .line(start: sUV, end: cUV),
-                        hingeKnuckles: 5,
-                        hingeBarrelDiameterMM: 6.5,
-                        hingeClearanceMM: 0.35
-                    )
-                    appendItem(item)
+                case .solidRect, .solidCircle, .solidFreehand, .hole, .screwHole, .screw, .gear, .hinge:
+                    commitDrawnItem(tool: activeTool, plane: plane, sUV: sUV, cUV: cUV, freehand: freehandPointsUV)
 
                 case .connect:
                     let src = connectSourceRef ?? (activeSketch.id, nil)
@@ -2693,15 +3191,50 @@ struct SketchMeStudioView: View {
     }
 
     private func deleteSketch(id: UUID) {
-        guard sketchDoc.sketches.count > 1 else { return }
+        let deletedName = sketchDoc.sketch(id: id)?.name ?? "Sketch"
+        var outcome: (wasReset: Bool, nextActiveID: UUID)? = nil
         viewModel.updateSketchStudio { doc in
-            doc.sketches.removeAll { $0.id == id }
-            doc.connections.removeAll { $0.fromSketchID == id || $0.toSketchID == id }
+            outcome = doc.deleteSketch(id: id)
         }
-        if activeSketchID == id, let first = viewModel.document.sketchStudio.sketches.first {
-            activeSketchID = first.id
+        if let res = outcome {
+            activeSketchID = res.nextActiveID
+            viewModel.showToast(
+                res.wasReset
+                    ? "Cleared \"\(deletedName)\" (⌘Z to undo)"
+                    : "Deleted \"\(deletedName)\" (⌘Z to undo)"
+            )
         }
         selectedItemID = nil
+        selectedConnectionID = nil
+    }
+
+    private func duplicateSketch(_ sketch: SketchLayer) {
+        var copy = sketch
+        copy.id = UUID()
+        copy.name = "\(sketch.name) Copy"
+        copy.offsetMM.x += 55.0
+        copy.boardCardPosition.x += 60.0
+        copy.boardCardPosition.y += 35.0
+        copy.items = sketch.items.map { item in
+            var c = item
+            c.id = UUID()
+            return c
+        }
+        viewModel.updateSketchStudio { $0.sketches.append(copy) }
+        activeSketchID = copy.id
+        selectedItemID = nil
+        viewModel.showToast("Duplicated \"\(sketch.name)\" ✓")
+    }
+
+    private func clearSketchItems(id: UUID) {
+        viewModel.updateSketchStudio { doc in
+            if let i = doc.sketches.firstIndex(where: { $0.id == id }) {
+                doc.sketches[i].items.removeAll()
+                doc.connections.removeAll { $0.fromSketchID == id || $0.toSketchID == id }
+            }
+        }
+        selectedItemID = nil
+        viewModel.showToast("Cleared drawings (⌘Z to undo)")
     }
 
     private func createSmartCrossSketchConnection(from a: SketchLayer, to b: SketchLayer) {

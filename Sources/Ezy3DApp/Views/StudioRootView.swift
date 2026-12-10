@@ -186,6 +186,12 @@ struct StudioRootView: View {
             statusBar
             }
 
+            if viewModel.showSketchMeModeChooser && !viewModel.isSketchMeOpen {
+                SketchMeModeChooserOverlay(viewModel: viewModel)
+                    .zIndex(78)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
+
             if viewModel.isSketchMeOpen {
                 SketchMeStudioView(viewModel: viewModel)
                     .zIndex(80)
@@ -193,6 +199,7 @@ struct StudioRootView: View {
             }
         }
         .animation(.spring(response: 0.24, dampingFraction: 0.86), value: viewModel.isSketchMeOpen)
+        .animation(.spring(response: 0.22, dampingFraction: 0.88), value: viewModel.showSketchMeModeChooser)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button {
@@ -557,9 +564,9 @@ struct StudioRootView: View {
             modePillButton(
                 title: sketchReady && !viewModel.isSketchMeOpen ? "Sketch •" : "Sketch Me",
                 icon: "pencil.and.outline",
-                active: viewModel.isSketchMeOpen,
+                active: viewModel.isSketchMeOpen || viewModel.showSketchMeModeChooser,
                 accent: .pink,
-                helpText: "Sketch Me · 2.5D Beta (⇧⌘K) — multi-sketch & photo tracing studio for Engine, ezy3D AI & MCP"
+                helpText: "Sketch Me (⇧⌘K) — Choose 2D Free Sketch (draw each side for AI/MCP) or 2.5D Beta CAD Studio"
             ) {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                     openToolCategory = nil
@@ -2638,7 +2645,7 @@ private struct QuickToolRingOverlay: View {
 
             // Pro Studio (Pink / Cyan / Teal / Mint)
             QuickToolRingEntry(
-                id: "sketchMe", shortLabel: "Sketch Me", fullTitle: "Sketch Me (2.5D Beta)", shortcut: "⇧⌘K",
+                id: "sketchMe", shortLabel: "Sketch Me", fullTitle: "Sketch Me (2D & 2.5D Beta)", shortcut: "⇧⌘K",
                 symbol: "pencil.and.outline", accent: .pink,
                 isActive: viewModel.isSketchMeOpen, isDisabled: false
             ) { viewModel.toggleSketchMe() },

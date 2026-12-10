@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.0.0-blue" alt="Version 2.0.0" />
+  <img src="https://img.shields.io/badge/version-2.1.1-blue" alt="Version 2.1.1" />
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20(Apple%20Silicon)-black?logo=apple" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Windows-Coming%20Soon-0078D6" alt="Windows Coming Soon" />
   <img src="https://img.shields.io/badge/engine-Metal%20%2B%20Manifold%20v4-orange" alt="Metal + Manifold v4" />
@@ -75,11 +75,11 @@
   <em>Double-tap ⌘ ⌘ Quick Tool Ring over a watertight Desk Clamp Cup Holder with braced breakaway supports, outer brim, and M18 threads</em>
 </p>
 
-### Sketch Me — 2.5D (Beta) Multi-Sketch & Photo Studio
-- **6-Face 2.5D Sketching + Live `3D Angled` View**: Draw across `Top`, `Front`, `Right`, `Left`, `Back`, and `Bottom` orthographic views with cross-view ghost alignment guides, full `⌘Z` / `⇧⌘Z` undo & redo, and an interactive **`3D Angled`** view (both floating corner card and full orbit tab) projecting every side's drawing into 3D space.
-- **Reference Photos & 1-Line 1:1 Scale Calibration**: Import, drag-and-drop, paste (`⌘V`), or click **`3D Snap`** to trace over real photos or your live 3D model, then drag a single calibration line to lock any photo to exact real-world millimeters.
-- **Multiple Connected Sketches & Smart CAD Arrows**: Create multiple color-coded sketches on the visual **`Board`** and connect them with purple arrows — `Screw → Screw Hole` auto-fits diameter & thread pitch, `Gear ↔ Gear` auto-meshes center distance & opposite helix, plus print-in-place `Hinge` and `Slide` joins.
-- **Hybrid Output (Offline 2.5D Engine · Multimodal AI · Live MCP)**: Build watertight 3D parts locally via **Build 2.5D (Beta)**, send annotated PNGs + photos + millimeter JSON straight to **ezy3D AI** (Gemini / OpenAI / Claude Vision), or click **Save for MCP** to expose everything via `get_sketch`.
+### Sketch Me — 2D Free Sketch & 2.5D (Beta) Multi-Sketch Studio
+- **Choose Your Mode (`2D Free Sketch` vs `2.5D Beta`)**: Click **Sketch Me** (`⇧⌘K`) to pick between fast pen-on-paper **2D Free Sketch** (draw every side freely, drop size notes or let AI decide dimensions) and full **2.5D (Beta)** parametric CAD — and switch modes anytime from the top bar without losing your drawings.
+- **2D Free Sketch with Semantic Color System & Partial Brush Eraser**: Sketch across `Top`, `Front`, `Right`, `Left`, `Back`, and `Bottom` + `All Sides` 2×3 storyboard using color-coded CAD roles (**Blue = Solid**, **Red = Hole**, **Orange = Screw Hole**, **Yellow = Screw/Gear**, **Green = Hinge**, **Purple = Connect**, **White = Sketch**), draggable size/feature notes, optional reference photos, and a true **circular partial brush eraser** (`S/M/L`) that clips only the part you touch without deleting the whole drawing.
+- **2.5D (Beta) Direct `3D Angled` Drawing, Multiple Sketches & Full Deletion**: Draw directly onto any face (`Top/Front/Right/Left/Back/Bottom`) right inside the live **`3D Angled`** view with exact ray-plane projection, manage/duplicate/clear/delete sketches everywhere (`⌘Z` / `⇧⌘Z` undoable), and connect sketches with smart CAD arrows (`Screw → Screw Hole`, `Gear ↔ Gear`, `Hinge`, `Slide`).
+- **Reference Photos, 1:1 Scale Calibration & Multimodal AI / MCP Output**: Import, drag-and-drop, paste (`⌘V`), or click **`Trace 3D`** to sketch over photos or your live 3D model; build locally via the offline 2.5D engine, send annotated multi-side PNG sheets + Color Legend + JSON straight to **ezy3D AI**, or expose everything live via MCP `get_sketch`.
 
 ### AI CAD Copilot & Built-In Live MCP Server
 - **BYOK AI Assistant (Multimodal Vision)**: Connect your own API key (stored locally with `0600` permissions) to create and modify live parametric models with natural language or Sketch Me visual blueprints.
@@ -98,7 +98,7 @@
 ## Installation
 
 ### macOS — Download `.DMG` (Recommended)
-1. Download **`ezy3D-2.0.0-macOS-arm64.dmg`** from the [Releases](../../releases) page.
+1. Download **`ezy3D-2.1.1-macOS-arm64.dmg`** from the [Releases](../../releases) page.
 2. Open the `.dmg` and drag **ezy3D.app** into **Applications**.
 3. If macOS Gatekeeper warns on first launch (unsigned indie build), right-click **ezy3D.app → Open**, or run:
    ```bash
@@ -117,13 +117,13 @@
 git clone https://github.com/LoopGh0st/ezy3D.git
 cd ezy3D
 
-# 2. Run the full test suite (66 watertight CAD & feature tests)
+# 2. Run the full test suite (68 watertight CAD & feature tests)
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 
 # 3. Build standalone macOS app bundle (build/ezy3D.app)
 ./scripts/build-app.sh
 
-# 4. Build compressed installer DMG (build/ezy3D-2.0.0-macOS-arm64.dmg)
+# 4. Build compressed installer DMG (build/ezy3D-2.1.1-macOS-arm64.dmg)
 ./scripts/build-dmg.sh
 ```
 

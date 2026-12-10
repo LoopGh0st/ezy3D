@@ -394,8 +394,9 @@ public final class StudioViewModel: ObservableObject {
     public var isPointerInsideViewport: Bool = false
     private var commandDoubleTapDetector = CommandDoubleTapDetector()
 
-    // v1.9.0 Sketch Me — Dedicated 2.5D Multi-Sketch & Reference-Image CAD Studio
+    // v2.0 Sketch Me — 2D Free Sketch & 2.5D Beta Multi-Sketch Studio
     @Published public var isSketchMeOpen: Bool = false
+    @Published public var showSketchMeModeChooser: Bool = false
 
     public var allPrintBeds: [PrintBedPreset] {
         PrintBedPreset.all + customPrintBeds
@@ -6267,22 +6268,43 @@ extension StudioViewModel: MCPCADHost {
         }
     }
 
-    // MARK: - v1.9.0 Sketch Me (2.5D Multi-Sketch, Reference Images, Angled View, AI & MCP Handoff)
+    // MARK: - v2.0 Sketch Me (2D Free Sketch & 2.5D Beta Multi-Sketch Studio, AI & MCP Handoff)
 
     public func toggleSketchMe() {
         isQuickToolRingVisible = false
         showStarterPrompt = false
-        isSketchMeOpen.toggle()
+        if isSketchMeOpen {
+            isSketchMeOpen = false
+            showSketchMeModeChooser = false
+        } else if showSketchMeModeChooser {
+            showSketchMeModeChooser = false
+        } else {
+            showSketchMeModeChooser = true
+        }
     }
 
     public func openSketchMe() {
         isQuickToolRingVisible = false
         showStarterPrompt = false
+        showSketchMeModeChooser = true
+    }
+
+    public func openSketchMe(mode: SketchStudioMode) {
+        isQuickToolRingVisible = false
+        showStarterPrompt = false
+        showSketchMeModeChooser = false
+        document.sketchStudio.studioMode = mode
         isSketchMeOpen = true
+    }
+
+    public func switchSketchStudioMode(to mode: SketchStudioMode) {
+        guard document.sketchStudio.studioMode != mode else { return }
+        document.sketchStudio.studioMode = mode
     }
 
     public func closeSketchMe() {
         isSketchMeOpen = false
+        showSketchMeModeChooser = false
     }
 
     public func updateSketchStudio(recordUndo: Bool = true, _ mutate: (inout SketchDocument) -> Void) {
@@ -6333,17 +6355,26 @@ extension StudioViewModel: MCPCADHost {
         }
     }
 
-    /// Saves the active multi-sketch + reference images live in ezy3D for MCP (`get_sketch` tool)
+    /// Saves the active Sketch Me drawings (2D Free Sketch OR 2.5D Beta) live in ezy3D for MCP (`get_sketch` tool)
     /// and copies a handy prompt to the clipboard if desired.
     public func saveSketchMeForMCP(copyPromptToClipboard: Bool = false) {
         document.sketchStudio.savedForMCPAt = Date()
         hasUnsavedChanges = true
+        let is2D = document.sketchStudio.studioMode == .free2D
 
         if copyPromptToClipboard {
             let pb = NSPasteboard.general
             pb.clearContents()
-            pb.setString("Read my Sketch Me blueprint from ezy3D using get_sketch and build it in 3D.", forType: .string)
+            let prompt = is2D
+                ? "Read my 2D Sketch Me drawings from ezy3D using get_sketch and build it in 3D."
+                : "Read my Sketch Me blueprint from ezy3D using get_sketch and build it in 3D."
+            pb.setString(prompt, forType: .string)
             showToast("Saved for MCP ✓ · Prompt copied — paste into Antigravity / Cursor / Claude!")
+        } else if is2D {
+            let sideCount = document.sketchStudio.free2D.drawnSides.count
+            let noteCount = document.sketchStudio.free2D.totalNoteCount
+            let imgCount = document.sketchStudio.free2D.totalImageCount
+            showToast("Saved 2D Sketch for MCP ✓ (\(sideCount) side\(sideCount == 1 ? "" : "s"), \(noteCount) note\(noteCount == 1 ? "" : "s"), \(imgCount) img)")
         } else {
             let sCount = document.sketchStudio.sketches.count
             let cCount = document.sketchStudio.connections.count
@@ -6352,8 +6383,8 @@ extension StudioViewModel: MCPCADHost {
         }
     }
 
-    /// Sends the rendered Sketch Me multi-view sheets (3D Angled Overview + per-view sheets WITH reference photos!)
-    /// plus the exact millimeter JSON blueprint directly to ezy3D AI (Gemini / OpenAI / Claude multimodal Vision API!).
+    /// Sends the rendered Sketch Me sheets (2D multi-side storyboard + drawn side sheets OR 2.5D multi-view sheets)
+    /// plus the structured JSON directly to ezy3D AI (Gemini / OpenAI / Claude multimodal Vision API!).
     public func sendSketchMeToAI(extraInstructions: String = "") {
         guard !aiIsGenerating else {
             showToast("ezy3D AI is already generating a response…", isError: true)
@@ -6365,6 +6396,7 @@ extension StudioViewModel: MCPCADHost {
             return
         }
 
+        let is2D = document.sketchStudio.studioMode == .free2D
         let pkg = SketchMeRenderer.buildExportPackage(
             document: document.sketchStudio,
             viewMode: "all",
@@ -6373,24 +6405,46 @@ extension StudioViewModel: MCPCADHost {
             height: 640
         )
 
-        let attachments: [AIImageAttachment] = pkg.sheets.prefix(5).map {
+        let attachments: [AIImageAttachment] = pkg.sheets.prefix(7).map {
             AIImageAttachment(label: $0.title, mimeType: "image/png", data: $0.pngData)
         }
 
-        let notePart = [
-            document.sketchStudio.globalPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
-            extraInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
-        ].filter { !$0.isEmpty }.joined(separator: "\n")
+        let fullPrompt: String
+        let visibleSummary: String
 
-        let fullPrompt = """
-        Build the 3D model(s) from my Sketch Me 2.5D multi-sketch blueprint attached as images + exact millimeter JSON below.
-        Respect every sketch layer as its own color-coded part, follow all traced reference images & proportions, and honor EVERY purple arrow connection (screw→screwHole fits, gear↔gear meshes, hinges, slides, and custom notes).
+        if is2D {
+            let pad = document.sketchStudio.free2D
+            let ideaPart = [
+                pad.overallIdea.trimmingCharacters(in: .whitespacesAndNewlines),
+                extraInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+            ].filter { !$0.isEmpty }.joined(separator: "\n")
 
-        \(notePart.isEmpty ? "" : "USER DESIGN GOAL:\n\(notePart)\n\n")SKETCH ME 2.5D MILLIMETER BLUEPRINT JSON:
-        \(pkg.blueprintJSON)
-        """
+            fullPrompt = """
+            Build the 3D printable model(s) from my 2D Free Sketch side drawings attached as images + structured notes JSON below.
+            Each attached sheet is a side view (Top, Front, Right, Left, Back, or Bottom) I sketched freely.
+            COLOR KEY: Blue = Solid body, Red = Hole / Cutout, Orange = Screw Hole, Yellow = Screw / Gear, Green = Hinge / Joint, Purple = Connect / Fit Arrow, White = General Outline.
+            SIZING INSTRUCTION: \(pad.sizePolicy.guidanceText)
+            Carefully read every color-coded shape, written note, dimension tag, arrow, and outline across all drawn sides and combine them into clean, watertight, 3D-printable geometry on the print bed.
 
-        let visibleSummary = "Sketch Me → ezy3D AI (\(document.sketchStudio.sketches.count) sketch\(document.sketchStudio.sketches.count == 1 ? "" : "es"), \(attachments.count) image\(attachments.count == 1 ? "" : "s"), \(document.sketchStudio.connections.count) connection\(document.sketchStudio.connections.count == 1 ? "" : "s"))"
+            \(ideaPart.isEmpty ? "" : "USER IDEA:\n\(ideaPart)\n\n")2D SKETCH NOTES & SIDES JSON:
+            \(pkg.blueprintJSON)
+            """
+            visibleSummary = "2D Sketch Me → ezy3D AI (\(pad.drawnSides.count) side\(pad.drawnSides.count == 1 ? "" : "s"), \(pad.totalNoteCount) note\(pad.totalNoteCount == 1 ? "" : "s"), \(attachments.count) sheet\(attachments.count == 1 ? "" : "s"))"
+        } else {
+            let notePart = [
+                document.sketchStudio.globalPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
+                extraInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+            ].filter { !$0.isEmpty }.joined(separator: "\n")
+
+            fullPrompt = """
+            Build the 3D model(s) from my Sketch Me 2.5D multi-sketch blueprint attached as images + exact millimeter JSON below.
+            Respect every sketch layer as its own color-coded part, follow all traced reference images & proportions, and honor EVERY purple arrow connection (screw→screwHole fits, gear↔gear meshes, hinges, slides, and custom notes).
+
+            \(notePart.isEmpty ? "" : "USER DESIGN GOAL:\n\(notePart)\n\n")SKETCH ME 2.5D MILLIMETER BLUEPRINT JSON:
+            \(pkg.blueprintJSON)
+            """
+            visibleSummary = "Sketch Me → ezy3D AI (\(document.sketchStudio.sketches.count) sketch\(document.sketchStudio.sketches.count == 1 ? "" : "es"), \(attachments.count) image\(attachments.count == 1 ? "" : "s"), \(document.sketchStudio.connections.count) connection\(document.sketchStudio.connections.count == 1 ? "" : "s"))"
+        }
 
         isSketchMeOpen = false
         showStarterPrompt = false
@@ -6463,6 +6517,75 @@ extension StudioViewModel: MCPCADHost {
         }
         showToast("No image found in clipboard", isError: true)
         return false
+    }
+
+    // MARK: - 2D Free Sketch Reference Photo & 3D Snapshot Helpers
+
+    public func importReferenceImageForFree2D(plane: SketchViewPlane) {
+        let panel = NSOpenPanel()
+        panel.title = "Import Reference Photo for \(plane.displayName) Side"
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else {
+            return
+        }
+        attachReferenceImageDataForFree2D(data, fileName: url.lastPathComponent, plane: plane, isSnapshotFrom3D: false)
+    }
+
+    @discardableResult
+    public func pasteReferenceImageForFree2D(plane: SketchViewPlane) -> Bool {
+        let pb = NSPasteboard.general
+        if let png = pb.data(forType: .png) {
+            return attachReferenceImageDataForFree2D(png, fileName: "Clipboard Image.png", plane: plane, isSnapshotFrom3D: false)
+        }
+        if let tiff = pb.data(forType: .tiff) {
+            return attachReferenceImageDataForFree2D(tiff, fileName: "Clipboard Image.png", plane: plane, isSnapshotFrom3D: false)
+        }
+        if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL],
+           let first = urls.first,
+           let data = try? Data(contentsOf: first) {
+            return attachReferenceImageDataForFree2D(data, fileName: first.lastPathComponent, plane: plane, isSnapshotFrom3D: false)
+        }
+        showToast("No image found in clipboard", isError: true)
+        return false
+    }
+
+    public func capture3DSnapshotForFree2D(plane: SketchViewPlane) {
+        guard !evaluatedParts.isEmpty else {
+            showToast("Place a 3D model on the bed first to snapshot it", isError: true)
+            return
+        }
+        do {
+            let rendered = try mcpRenderScreenshot(view: plane.rawValue, width: 960, height: 640, showOverhangs: false, savePath: nil)
+            attachReferenceImageDataForFree2D(rendered.pngData, fileName: "3D \(plane.displayName) View.png", plane: plane, isSnapshotFrom3D: true)
+        } catch {
+            showToast("Could not snapshot 3D view: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    @discardableResult
+    public func attachReferenceImageDataForFree2D(
+        _ data: Data,
+        fileName: String,
+        plane: SketchViewPlane,
+        isSnapshotFrom3D: Bool = false
+    ) -> Bool {
+        guard let ref = SketchImageCodec.makeReferenceImage(
+            from: data,
+            fileName: fileName,
+            targetWidthMM: 100.0,
+            maxEdgePx: 1200,
+            isSnapshotFrom3D: isSnapshotFrom3D
+        ) else {
+            showToast("Could not decode image file", isError: true)
+            return false
+        }
+        updateSketchStudio { doc in
+            doc.free2D.mutateSheet(for: plane) { $0.referenceImage = ref }
+        }
+        showToast("Added photo to \(plane.displayName) side ✓")
+        return true
     }
 
     /// Captures the live 3D ezy3D Metal viewport from `plane`'s orthographic angle and attaches it directly

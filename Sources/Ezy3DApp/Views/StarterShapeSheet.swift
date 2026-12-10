@@ -153,17 +153,17 @@ struct StarterShapeSheet: View {
                             .foregroundStyle(.pink)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text("Sketch Me — 2.5D Multi-Sketch & Photo Studio")
+                                Text("Sketch Me — 2D Free Sketch & 2.5D Studio")
                                     .font(.system(size: 12.5, weight: .bold))
-                                Text("2.5D BETA")
+                                Text("2D · 2.5D BETA")
                                     .font(.system(size: 8.5, weight: .heavy, design: .rounded))
                                     .padding(.horizontal, 5.5)
                                     .padding(.vertical, 1.5)
-                                    .background(Color.orange.opacity(0.22), in: Capsule())
-                                    .overlay(Capsule().strokeBorder(Color.orange.opacity(0.55), lineWidth: 0.8))
-                                    .foregroundStyle(.orange)
+                                    .background(Color.cyan.opacity(0.20), in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.55), lineWidth: 0.8))
+                                    .foregroundStyle(.cyan)
                             }
-                            Text("Draw on Top/Front/Side views or trace photos · Connect screws, hinges & gears · Build in 3D or send to AI / MCP")
+                            Text("Draw each side freely in 2D with quick size notes (or let AI decide), or use 2.5D Beta CAD · Send to AI / MCP")
                                 .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
                         }

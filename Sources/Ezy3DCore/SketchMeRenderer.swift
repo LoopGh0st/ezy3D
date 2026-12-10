@@ -172,6 +172,16 @@ public enum SketchMeRenderer {
             return SketchExportPackage(blueprintJSON: blueprintJSON, sheets: [])
         }
 
+        if document.studioMode == .free2D {
+            return buildFree2DExportPackage(
+                document: document,
+                blueprintJSON: blueprintJSON,
+                viewMode: viewMode,
+                width: width,
+                height: height
+            )
+        }
+
         let lowerMode = viewMode.lowercased()
         var sheets: [SketchRenderedSheet] = []
 
@@ -888,6 +898,363 @@ public enum SketchMeRenderer {
         ctx.textMatrix = .identity
         ctx.textPosition = point
         CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+
+    // MARK: - 2D Free Sketch Multi-Side Storyboard & Side Sheet Renderer
+
+    private static func buildFree2DExportPackage(
+        document: SketchDocument,
+        blueprintJSON: String,
+        viewMode: String,
+        width: Int,
+        height: Int
+    ) -> SketchExportPackage {
+        let lowerMode = viewMode.lowercased()
+        let pad = document.free2D
+        var sheets: [SketchRenderedSheet] = []
+
+        if lowerMode == "overview" || lowerMode == "all" || lowerMode == "angled" {
+            if let png = renderFree2DStoryboardPNG(document: document, width: width, height: height) {
+                sheets.append(SketchRenderedSheet(
+                    title: "2D Free Sketch · All Sides Overview",
+                    viewTag: "2d_overview",
+                    pngData: png,
+                    width: width,
+                    height: height
+                ))
+            }
+        }
+
+        if lowerMode != "overview" && lowerMode != "angled" {
+            let specificPlane = SketchViewPlane(rawValue: lowerMode)
+            let planes: [SketchViewPlane]
+            if let p = specificPlane {
+                planes = [p]
+            } else {
+                planes = pad.drawnSides
+            }
+            for plane in planes.prefix(6) {
+                let sheet = pad.sheet(for: plane)
+                let sideW = max(640, width * 4 / 5)
+                let sideH = max(480, height * 4 / 5)
+                if let png = renderFree2DSidePNG(sheet: sheet, document: document, width: sideW, height: sideH) {
+                    sheets.append(SketchRenderedSheet(
+                        title: "2D Sketch · \(plane.displayName) Side",
+                        viewTag: "2d_\(plane.rawValue)",
+                        pngData: png,
+                        width: sideW,
+                        height: sideH
+                    ))
+                }
+            }
+        }
+
+        return SketchExportPackage(blueprintJSON: blueprintJSON, sheets: sheets)
+    }
+
+    public static func renderFree2DStoryboardPNG(
+        document: SketchDocument,
+        width: Int = 960,
+        height: Int = 640
+    ) -> Data? {
+        let w = max(360, width)
+        let h = max(260, height)
+        guard let ctx = makeContext(width: w, height: h) else { return nil }
+        let pad = document.free2D
+
+        ctx.setFillColor(CGColor(red: 0.088, green: 0.095, blue: 0.115, alpha: 1.0))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+
+        // Header bar
+        let headerH: CGFloat = 54
+        ctx.setFillColor(CGColor(red: 0.125, green: 0.135, blue: 0.165, alpha: 1.0))
+        ctx.fill(CGRect(x: 0, y: CGFloat(h) - headerH, width: CGFloat(w), height: headerH))
+        drawText(
+            ctx,
+            "ezy3D Sketch Me · 2D Multi-Side Concept Sheet",
+            at: CGPoint(x: 18, y: CGFloat(h) - 24),
+            size: 15,
+            bold: true,
+            color: CGColor(red: 0.96, green: 0.97, blue: 1.0, alpha: 1.0)
+        )
+        let ideaTrim = pad.overallIdea.trimmingCharacters(in: .whitespacesAndNewlines)
+        let subtitle = ideaTrim.isEmpty
+            ? "Sizing: \(pad.sizePolicy.displayName) · \(pad.drawnSides.count) side\(pad.drawnSides.count == 1 ? "" : "s") drawn"
+            : "\"\(ideaTrim.prefix(85))\" · Sizing: \(pad.sizePolicy.displayName)"
+        drawText(
+            ctx,
+            subtitle,
+            at: CGPoint(x: 18, y: CGFloat(h) - 43),
+            size: 11,
+            bold: false,
+            color: CGColor(red: 0.56, green: 0.80, blue: 0.98, alpha: 1.0)
+        )
+
+        let activeSides = pad.drawnSides.isEmpty ? [SketchViewPlane.top, .front, .right] : pad.drawnSides
+        let cols = activeSides.count <= 1 ? 1 : (activeSides.count <= 2 ? 2 : 3)
+        let rows = activeSides.count <= 3 ? 1 : 2
+
+        let margin: CGFloat = 14
+        let gap: CGFloat = 12
+        let footerH: CGFloat = 26
+        let availW = CGFloat(w) - margin * 2 - gap * CGFloat(cols - 1)
+        let availH = CGFloat(h) - headerH - footerH - margin * 2 - gap * CGFloat(rows - 1)
+        let cellW = availW / CGFloat(cols)
+        let cellH = availH / CGFloat(rows)
+
+        for (idx, plane) in activeSides.prefix(6).enumerated() {
+            let col = idx % cols
+            let row = idx / cols
+            let x = margin + CGFloat(col) * (cellW + gap)
+            let y = CGFloat(h) - headerH - margin - CGFloat(row + 1) * cellH - CGFloat(row) * gap
+            let cardRect = CGRect(x: x, y: y, width: cellW, height: cellH)
+            drawRoundedPanel(ctx, rect: cardRect, fill: CGColor(red: 0.115, green: 0.123, blue: 0.148, alpha: 1.0), corner: 10)
+
+            let sheet = pad.sheet(for: plane)
+            let titleH: CGFloat = 24
+            drawText(
+                ctx,
+                "\(plane.shortLabel) VIEW",
+                at: CGPoint(x: cardRect.minX + 10, y: cardRect.maxY - 17),
+                size: 11,
+                bold: true,
+                color: CGColor(red: 0.36, green: 0.78, blue: 1.0, alpha: 1.0)
+            )
+            let countStr = "\(sheet.strokes.count) stroke\(sheet.strokes.count == 1 ? "" : "s") · \(sheet.notes.count) note\(sheet.notes.count == 1 ? "" : "s")"
+            drawText(
+                ctx,
+                countStr,
+                at: CGPoint(x: cardRect.maxX - 118, y: cardRect.maxY - 17),
+                size: 9.5,
+                bold: false,
+                color: CGColor(red: 0.62, green: 0.67, blue: 0.78, alpha: 1.0)
+            )
+
+            let drawRect = CGRect(
+                x: cardRect.minX + 8,
+                y: cardRect.minY + 8,
+                width: cardRect.width - 16,
+                height: cardRect.height - titleH - 12
+            )
+            drawFree2DSheetContent(ctx, sheet: sheet, in: drawRect, compact: true)
+        }
+
+        drawFree2DColorLegendBar(ctx, width: CGFloat(w), footerHeight: footerH)
+
+        guard let cg = ctx.makeImage() else { return nil }
+        return SketchImageCodec.encodePNG(cg)
+    }
+
+    public static func renderFree2DSidePNG(
+        sheet: Free2DSideSheet,
+        document: SketchDocument,
+        width: Int = 768,
+        height: Int = 512
+    ) -> Data? {
+        let w = max(320, width)
+        let h = max(240, height)
+        guard let ctx = makeContext(width: w, height: h) else { return nil }
+
+        ctx.setFillColor(CGColor(red: 0.088, green: 0.095, blue: 0.115, alpha: 1.0))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+
+        let headerH: CGFloat = 46
+        let footerH: CGFloat = 26
+        ctx.setFillColor(CGColor(red: 0.125, green: 0.135, blue: 0.165, alpha: 1.0))
+        ctx.fill(CGRect(x: 0, y: CGFloat(h) - headerH, width: CGFloat(w), height: headerH))
+        drawText(
+            ctx,
+            "2D Free Sketch · \(sheet.plane.shortLabel) SIDE",
+            at: CGPoint(x: 16, y: CGFloat(h) - 29),
+            size: 14.5,
+            bold: true,
+            color: CGColor(red: 0.96, green: 0.97, blue: 1.0, alpha: 1.0)
+        )
+        let cap = sheet.sideCaption.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rightBadge = cap.isEmpty ? "Sizing: \(document.free2D.sizePolicy.displayName)" : cap
+        drawText(
+            ctx,
+            String(rightBadge.prefix(60)),
+            at: CGPoint(x: CGFloat(w) * 0.45, y: CGFloat(h) - 28),
+            size: 11,
+            bold: false,
+            color: CGColor(red: 0.56, green: 0.80, blue: 0.98, alpha: 1.0)
+        )
+
+        let canvasRect = CGRect(x: 16, y: footerH + 10, width: CGFloat(w) - 32, height: CGFloat(h) - headerH - footerH - 24)
+        drawRoundedPanel(ctx, rect: canvasRect, fill: CGColor(red: 0.105, green: 0.113, blue: 0.136, alpha: 1.0), corner: 10)
+        drawFree2DSheetContent(ctx, sheet: sheet, in: canvasRect.insetBy(dx: 8, dy: 8), compact: false)
+        drawFree2DColorLegendBar(ctx, width: CGFloat(w), footerHeight: footerH)
+
+        guard let cg = ctx.makeImage() else { return nil }
+        return SketchImageCodec.encodePNG(cg)
+    }
+
+    private static func drawFree2DColorLegendBar(_ ctx: CGContext, width: CGFloat, footerHeight: CGFloat) {
+        ctx.saveGState()
+        ctx.setFillColor(CGColor(red: 0.118, green: 0.126, blue: 0.155, alpha: 1.0))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: footerHeight))
+        var cursorX: CGFloat = 16
+        let midY = footerHeight * 0.5
+        let items = Free2DStrokeColor.allCases
+        let slotW = max(78, (width - 32) / CGFloat(items.count))
+        for c in items {
+            let rgb = c.rgb
+            let col = CGColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1.0)
+            ctx.setFillColor(col)
+            ctx.fillEllipse(in: CGRect(x: cursorX, y: midY - 4, width: 8, height: 8))
+            drawText(
+                ctx,
+                c.cadRoleShort,
+                at: CGPoint(x: cursorX + 12, y: midY - 4),
+                size: 10,
+                bold: true,
+                color: col
+            )
+            cursorX += slotW
+        }
+        ctx.restoreGState()
+    }
+
+    private static func drawFree2DSheetContent(
+        _ ctx: CGContext,
+        sheet: Free2DSideSheet,
+        in rect: CGRect,
+        compact: Bool
+    ) {
+        ctx.saveGState()
+        ctx.clip(to: rect)
+
+        // Subtle dot paper grid
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.08))
+        let step: CGFloat = compact ? 18 : 26
+        var gx = rect.minX + step * 0.5
+        while gx < rect.maxX {
+            var gy = rect.minY + step * 0.5
+            while gy < rect.maxY {
+                ctx.fillEllipse(in: CGRect(x: gx - 0.8, y: gy - 0.8, width: 1.6, height: 1.6))
+                gy += step
+            }
+            gx += step
+        }
+
+        // Optional reference photo underlay (aspect-fit centered inside the sheet)
+        if let ref = sheet.referenceImage, ref.isVisible, let cgImg = SketchImageCodec.decodeCGImage(from: ref) {
+            let imgAspect = CGFloat(max(1, cgImg.width)) / CGFloat(max(1, cgImg.height))
+            let rectAspect = rect.width / max(1, rect.height)
+            let fitRect: CGRect
+            if imgAspect > rectAspect {
+                let drawW = rect.width * 0.92
+                let drawH = drawW / imgAspect
+                fitRect = CGRect(x: rect.midX - drawW * 0.5, y: rect.midY - drawH * 0.5, width: drawW, height: drawH)
+            } else {
+                let drawH = rect.height * 0.92
+                let drawW = drawH * imgAspect
+                fitRect = CGRect(x: rect.midX - drawW * 0.5, y: rect.midY - drawH * 0.5, width: drawW, height: drawH)
+            }
+            ctx.saveGState()
+            ctx.setAlpha(CGFloat(ref.opacity))
+            ctx.draw(cgImg, in: fitRect)
+            ctx.restoreGState()
+        }
+
+        func pt(_ p: SIMD2<Double>) -> CGPoint {
+            CGPoint(x: rect.minX + CGFloat(p.x) * rect.width, y: rect.maxY - CGFloat(p.y) * rect.height)
+        }
+
+        let widthScale: CGFloat = compact ? 0.62 : 1.0
+
+        // Draw every stroke
+        for stroke in sheet.strokes {
+            guard !stroke.points.isEmpty else { continue }
+            let rgb = stroke.color.rgb
+            let col = CGColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 0.96)
+            ctx.saveGState()
+            ctx.setStrokeColor(col)
+            ctx.setFillColor(col)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.setLineWidth(max(1.2, CGFloat(stroke.lineWidth) * widthScale))
+
+            switch stroke.kind {
+            case .freehand:
+                if stroke.points.count == 1 {
+                    let c = pt(stroke.points[0])
+                    let r = max(1.5, CGFloat(stroke.lineWidth) * widthScale * 0.5)
+                    ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+                } else {
+                    ctx.move(to: pt(stroke.points[0]))
+                    for p in stroke.points.dropFirst() { ctx.addLine(to: pt(p)) }
+                    ctx.strokePath()
+                }
+            case .line:
+                if let a = stroke.points.first, let b = stroke.points.last {
+                    ctx.move(to: pt(a))
+                    ctx.addLine(to: pt(b))
+                    ctx.strokePath()
+                }
+            case .rectangle:
+                if let a = stroke.points.first, let b = stroke.points.last {
+                    let pa = pt(a), pb = pt(b)
+                    let r = CGRect(x: min(pa.x, pb.x), y: min(pa.y, pb.y), width: abs(pb.x - pa.x), height: abs(pb.y - pa.y))
+                    ctx.stroke(r)
+                }
+            case .circle:
+                if let a = stroke.points.first, let b = stroke.points.last {
+                    let pa = pt(a), pb = pt(b)
+                    let r = CGRect(x: min(pa.x, pb.x), y: min(pa.y, pb.y), width: abs(pb.x - pa.x), height: abs(pb.y - pa.y))
+                    ctx.strokeEllipse(in: r)
+                }
+            case .arrow:
+                if let a = stroke.points.first, let b = stroke.points.last {
+                    drawArrow(ctx, from: pt(a), to: pt(b), label: stroke.label, color: col)
+                }
+            }
+            ctx.restoreGState()
+        }
+
+        // Draw every size tag / text note clearly
+        for note in sheet.notes {
+            let p = pt(note.position)
+            let accent = note.isDimension
+                ? CGColor(red: 1.0, green: 0.78, blue: 0.25, alpha: 1.0)
+                : CGColor(red: 1.0, green: 0.44, blue: 0.72, alpha: 1.0)
+            let pillFill = note.isDimension
+                ? CGColor(red: 0.26, green: 0.21, blue: 0.08, alpha: 0.92)
+                : CGColor(red: 0.27, green: 0.11, blue: 0.20, alpha: 0.92)
+            let display = note.isDimension ? "📏 \(note.text)" : note.text
+            let fontSize: CGFloat = compact ? 9.5 : 12.0
+            let estW = min(rect.width * 0.72, max(44, CGFloat(display.count) * (fontSize * 0.60) + 14))
+            let pillH: CGFloat = compact ? 17 : 22
+            let pillX = min(max(rect.minX + 4, p.x + 6), rect.maxX - estW - 4)
+            let pillY = min(max(rect.minY + 4, p.y - pillH * 0.5), rect.maxY - pillH - 4)
+            let pillRect = CGRect(x: pillX, y: pillY, width: estW, height: pillH)
+
+            // Anchor dot
+            ctx.setFillColor(accent)
+            ctx.fillEllipse(in: CGRect(x: p.x - 3.5, y: p.y - 3.5, width: 7, height: 7))
+
+            // Pill background + border
+            let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
+            ctx.setFillColor(pillFill)
+            ctx.addPath(pillPath)
+            ctx.fillPath()
+            ctx.setStrokeColor(accent)
+            ctx.setLineWidth(1.2)
+            ctx.addPath(pillPath)
+            ctx.strokePath()
+
+            drawText(
+                ctx,
+                display,
+                at: CGPoint(x: pillRect.minX + 6, y: pillRect.minY + (compact ? 4.5 : 6.0)),
+                size: fontSize,
+                bold: true,
+                color: accent
+            )
+        }
+
         ctx.restoreGState()
     }
 
