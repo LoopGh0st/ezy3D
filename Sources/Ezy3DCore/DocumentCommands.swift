@@ -521,7 +521,12 @@ public enum DocumentOperations {
             var isText = false
             switch node.content {
             case .primitive(let spec): role = spec.kind.displayName
-            case .boolean(let op, _):  role = op == .union ? "Merged Group" : "Subtracted Group"
+            case .boolean(let op, _):
+                switch op {
+                case .union:     role = "Merged Group"
+                case .subtract:  role = "Subtracted Group"
+                case .intersect: role = "Carved 2.5D Group"
+                }
             case .importedMesh:        role = "Imported STL"
             case .slice:               role = "Cut Piece"
             case .mirror:              role = "Mirrored"

@@ -2874,10 +2874,10 @@ final class Ezy3DCoreTests: XCTestCase {
         XCTAssertEqual(notifRes.status, 202)
         XCTAssertNil(notifRes.json)
 
-        // 3. tools/list returns all 23 CAD tools (including v1.8.3 screenshot render tool)
+        // 3. tools/list returns all 24 CAD tools (including screenshot + v1.9.0 Sketch Me get_sketch!)
         let listRes = try callMCP(["jsonrpc": "2.0", "id": 2, "method": "tools/list"])
         let tools = (listRes.json?["result"] as? [String: Any])?["tools"] as? [[String: Any]]
-        XCTAssertEqual(tools?.count, 23)
+        XCTAssertEqual(tools?.count, 24)
 
         // 4. tools/call -> add_shape + hollow_and_lid(makeLid: true) + add_hole(USB-C)
         let addRes = try callMCP([
@@ -3136,10 +3136,10 @@ final class Ezy3DCoreTests: XCTestCase {
             return res.responseData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         }
 
-        // 1. Server version reports 1.8.3
+        // 1. Server version reports 2.0.0
         let initResp = try callMCP(["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": ["protocolVersion": "2025-03-26"]])
         let serverInfo = ((initResp?["result"] as? [String: Any])?["serverInfo"] as? [String: Any])
-        XCTAssertEqual(serverInfo?["version"] as? String, "1.8.3")
+        XCTAssertEqual(serverInfo?["version"] as? String, "2.0.0")
 
         // 2. MCP add_gear(makeMate: true) creates 2 watertight meshing herringbone gears!
         let gearResp = try callMCP([
@@ -4308,5 +4308,282 @@ final class Ezy3DCoreTests: XCTestCase {
         let decodedPNG = Data(base64Encoded: content[0]["data"] as! String)
         XCTAssertEqual(decodedPNG?.prefix(4), Data([0x89, 0x50, 0x4E, 0x47]))
         XCTAssertTrue((content[1]["text"] as? String)?.contains("\"view\":\"iso_back\"") == true)
+    }
+
+    func testSketchMeAutoSnap25DCarvingScrewFitAndGearMeshingBuildWatertightParts() throws {
+        // 1. Freehand Auto-Snap recognizes a rough hand-drawn circle
+        var circleStroke: [SIMD2<Double>] = []
+        for i in 0..<24 {
+            let a = (Double(i) / 24.0) * .pi * 2.0
+            let jitter = (i % 2 == 0) ? 0.35 : -0.35
+            circleStroke.append(SIMD2(cos(a) * (15.0 + jitter), sin(a) * (15.0 - jitter)))
+        }
+        let snappedCircle = SketchAutoSnap.classify(points: circleStroke, preferClosed: true, enableShapeSnap: true)
+        if case .circle(_, let dia) = snappedCircle {
+            XCTAssertEqual(dia, 30.0, accuracy: 1.5, "Rough 30 mm circle stroke must snap to clean circle")
+        } else {
+            XCTFail("Expected circle snap, got \(snappedCircle)")
+        }
+
+        // 2. Multi-Sketch 2.5D Assembly:
+        //    - Sketch 1 ("Base Block"): 60x40x16 Top solid + Right-side 2.5D Carve Silhouette + M6 Screw Hole!
+        //    - Sketch 2 ("Hardware"): M6 Screw connected via .screwFit arrow + 2 Meshing 20T/16T Herringbone Gears!
+        let holeItem = SketchItem(
+            plane: .top,
+            kind: .screwHole,
+            label: "Clamp Hole",
+            geometry: .circle(center: SIMD2(12, 0), diameter: 6.4),
+            thicknessMM: 16.0,
+            isThrough: true,
+            metricSize: .m6,
+            screwHoleStyle: .printedThread,
+            threadPitchMM: 1.0
+        )
+        let baseSolid = SketchItem(
+            plane: .top,
+            kind: .solid,
+            label: "Base",
+            geometry: .rectangle(center: .zero, size: SIMD2(60, 40), cornerRadius: 4),
+            thicknessMM: 16.0,
+            solidMode: .add
+        )
+        let rightCarve = SketchItem(
+            plane: .right,
+            kind: .solid,
+            label: "Side Arch",
+            geometry: .rectangle(center: SIMD2(0, 8), size: SIMD2(36, 16), cornerRadius: 3),
+            thicknessMM: 70.0,
+            solidMode: .carve
+        )
+        let sketchBase = SketchLayer(
+            name: "Base Block",
+            color: .studioBlue,
+            items: [baseSolid, rightCarve, holeItem]
+        )
+
+        let screwItem = SketchItem(
+            plane: .top,
+            kind: .screw,
+            label: "Fitting Bolt",
+            geometry: .circle(center: SIMD2(45, 0), diameter: 4.0), // starts mismatched M4 -> arrow auto-fits to M6!
+            metricSize: .m4,
+            threadPitchMM: 0.7,
+            screwLengthMM: 18.0
+        )
+        let gearA = SketchItem(
+            plane: .top,
+            kind: .gear,
+            label: "Drive 20T",
+            geometry: .circle(center: SIMD2(0, 50), diameter: 30.0),
+            thicknessMM: 8.0,
+            gearTeeth: 20,
+            gearModuleMM: 1.5,
+            gearStyle: .herringbone,
+            gearBoreMM: 5.0
+        )
+        let gearB = SketchItem(
+            plane: .top,
+            kind: .gear,
+            label: "Mate 16T",
+            geometry: .circle(center: SIMD2(35, 50), diameter: 24.0), // rough drag position -> arrow auto-snaps exact CD!
+            thicknessMM: 8.0,
+            gearTeeth: 16,
+            gearModuleMM: 1.5,
+            gearStyle: .herringbone,
+            gearBoreMM: 5.0
+        )
+        let sketchGear = SketchLayer(
+            name: "Gears & Bolt",
+            color: .amber,
+            items: [screwItem, gearA, gearB]
+        )
+
+        let connScrew = SketchConnection(
+            kind: .screwFit,
+            fromSketchID: sketchGear.id,
+            fromItemID: screwItem.id,
+            toSketchID: sketchBase.id,
+            toItemID: holeItem.id,
+            viewPlane: .top,
+            label: "Bolt fits base hole"
+        )
+        let connGears = SketchConnection(
+            kind: .gearMesh,
+            fromSketchID: sketchGear.id,
+            fromItemID: gearA.id,
+            toSketchID: sketchGear.id,
+            toItemID: gearB.id,
+            viewPlane: .top,
+            label: "Meshing drive pair"
+        )
+
+        let sketchDoc = SketchDocument(
+            sketches: [sketchBase, sketchGear],
+            connections: [connScrew, connGears],
+            globalPrompt: "Test multi-sketch assembly"
+        )
+
+        let evaluator = GeometryEvaluator()
+        let report = SketchMeBuilder.build(document: sketchDoc, evaluator: evaluator)
+        XCTAssertGreaterThanOrEqual(report.generatedParts.count, 4, "Should generate carved base, auto-fitted bolt, and 2 meshing gears")
+        XCTAssertEqual(report.appliedConnections.count, 2, "Both screwFit and gearMesh arrows must execute")
+        XCTAssertTrue(report.appliedConnections[0].contains("6.0 mm"), "Screw arrow must auto-resize M4 bolt to match M6 screw hole")
+
+        // Every generated 3D part must evaluate watertight and rest at Z >= 0!
+        var evaluated: [EvaluatedPart] = []
+        for part in report.generatedParts {
+            let ev = evaluator.evaluateTopLevel(part: part)
+            XCTAssertTrue(ev.isWatertight, "Sketch Me part '\(part.name)' must be 100% watertight")
+            XCTAssertGreaterThanOrEqual(ev.boundingBox.min.z, -0.1, "Part '\(part.name)' must sit cleanly on/above bed")
+            evaluated.append(ev)
+        }
+
+        // Verify the two arrow-meshed herringbone gears have 0.0 mm³ tooth interference!
+        let gears = evaluated.filter { $0.node.name.contains("20T") || $0.node.name.contains("16T") }
+        XCTAssertEqual(gears.count, 2)
+        let gearCollision = gears[0].solid.intersecting(gears[1].solid).volume
+        XCTAssertEqual(gearCollision, 0.0, accuracy: 0.05, "Arrow-connected gears must mesh with 0.0 mm³ collision")
+
+        // Verify .ezy3d project round-trip preserves full multi-sketch workspace losslessly!
+        let doc = DesignDocument(name: "SketchMeRoundtrip", parts: report.generatedParts, sketchStudio: sketchDoc)
+        let encoded = try ProjectFileIO.encode(document: doc)
+        let decoded = try ProjectFileIO.decode(from: encoded)
+        XCTAssertEqual(decoded.sketchStudio.sketches.count, 2)
+        XCTAssertEqual(decoded.sketchStudio.connections.count, 2)
+        XCTAssertEqual(decoded.sketchStudio.globalPrompt, "Test multi-sketch assembly")
+    }
+
+    @MainActor
+    func testSketchMeReferenceImageCalibrationHeadlessRenderAndMCPGetSketch() throws {
+        // 1. Create a tiny valid PNG reference image in memory & import via SketchImageCodec
+        let dummyOverview = SketchMeRenderer.renderAssemblyOverviewPNG(document: SketchDocument(), width: 320, height: 240)
+        guard let samplePNG = dummyOverview else {
+            XCTFail("Expected headless overview PNG")
+            return
+        }
+        guard var refImg = SketchImageCodec.makeReferenceImage(
+            from: samplePNG,
+            fileName: "phone_photo.png",
+            targetWidthMM: 80.0
+        ) else {
+            XCTFail("Expected SketchImageCodec to decode PNG cleanly")
+            return
+        }
+        XCTAssertEqual(refImg.widthMM, 80.0, accuracy: 0.1)
+        XCTAssertEqual(refImg.heightMM, 60.0, accuracy: 0.5)
+
+        // 2. Test 1-line real-world scale calibration (drawn 40 mm -> real 80 mm doubles calibrated image dimensions!)
+        refImg.calibrateScale(drawnDistanceMM: 40.0, realWorldLengthMM: 80.0)
+        XCTAssertEqual(refImg.widthMM, 160.0, accuracy: 0.1)
+        XCTAssertEqual(refImg.heightMM, 120.0, accuracy: 0.5)
+
+        // 3. Build a 2-sketch document with traced reference photo + arrow connection
+        var s1 = SketchLayer(
+            name: "Phone Body",
+            color: .studioBlue,
+            items: [SketchItem(plane: .front, kind: .solid, label: "Cradle", geometry: .rectangle(center: SIMD2(0, 40), size: SIMD2(80, 120), cornerRadius: 6), thicknessMM: 10)]
+        )
+        s1.setReferenceImage(refImg, for: .front)
+        let s2 = SketchLayer(
+            name: "Base Stand",
+            color: .slate,
+            items: [SketchItem(plane: .top, kind: .solid, label: "Foot", geometry: .rectangle(center: .zero, size: SIMD2(90, 80), cornerRadius: 4), thicknessMM: 8)]
+        )
+        let link = SketchConnection(kind: .hingeJoin, fromSketchID: s1.id, toSketchID: s2.id, label: "Tilting hinge")
+        let sketchDoc = SketchDocument(sketches: [s1, s2], connections: [link], globalPrompt: "Trace phone photo", savedForMCPAt: Date())
+
+        // 4. Verify MCP `get_sketch` returns rendered PNG sheets (overview + active views with photo!) + exact mm JSON blueprint
+        final class MockSketchHost: MCPCADHost {
+            let sketchDoc: SketchDocument
+            init(_ doc: SketchDocument) { self.sketchDoc = doc }
+            func mcpGetSceneJSON() -> String { "{}" }
+            func mcpGetPrintabilityJSON(overhangThresholdDeg: Double?) -> String { "{}" }
+            func mcpRunTestModeloJSON(samples: Int, explodeFactor: Double, openInteractiveMode: Bool) -> String { "{}" }
+            func mcpApplyCADActions(_ actions: [AICADAction], summaryTitle: String?) -> AICADExecutionReport {
+                AICADExecutionReport(appliedSummaries: [], warnings: [], selectedPartIDs: [], didModifyDocument: false)
+            }
+            func mcpExportModel(format: String, path: String, selectedOnly: Bool) throws -> String { "" }
+            func mcpSaveProject(path: String) throws -> String { "" }
+            func mcpOpenProject(path: String) throws -> String { "" }
+            func mcpImportFile(path: String) throws -> String { "" }
+            func mcpUndo() -> Bool { false }
+            func mcpRedo() -> Bool { false }
+            func mcpClearScene() -> String { "" }
+            func mcpSetCameraPreset(_ presetName: String) -> String { "" }
+            func mcpRecordActivity(method: String, summary: String, isError: Bool) {}
+            func mcpGetSketchPackage(sketchName: String?, view: String, includeImages: Bool, width: Int, height: Int) -> SketchExportPackage {
+                SketchMeRenderer.buildExportPackage(document: sketchDoc, sketchNameFilter: sketchName, viewMode: view, includeImages: includeImages, width: width, height: height)
+            }
+        }
+
+        let host = MockSketchHost(sketchDoc)
+        let reqData = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": ["name": "get_sketch", "arguments": ["view": "all", "includeImages": true, "width": 640, "height": 420]]
+        ])
+        let res = MCPProtocolRouter.handleJSONRPC(body: reqData, host: host)
+        let json = try JSONSerialization.jsonObject(with: res.responseData!) as! [String: Any]
+        let result = json["result"] as! [String: Any]
+        XCTAssertEqual(result["isError"] as? Bool, false)
+        let content = result["content"] as! [[String: Any]]
+        let imageBlocks = content.filter { ($0["type"] as? String) == "image" }
+        let textBlock = content.last?["text"] as? String ?? ""
+
+        // Expect 1 Assembly 3D Angled Overview + 2 active orthographic view sheets (Front w/ photo + Top)
+        XCTAssertEqual(imageBlocks.count, 3, "Expected overview + Front (with photo) + Top rendered PNGs")
+        for imgBlock in imageBlocks {
+            XCTAssertEqual(imgBlock["mimeType"] as? String, "image/png")
+            let bytes = Data(base64Encoded: imgBlock["data"] as! String)
+            XCTAssertEqual(bytes?.prefix(4), Data([0x89, 0x50, 0x4E, 0x47]), "Every rendered sketch sheet must be a valid PNG")
+        }
+        XCTAssertTrue(textBlock.contains("phone_photo.png"), "Blueprint JSON must describe attached reference photo")
+        XCTAssertTrue(textBlock.contains("Tilting hinge"), "Blueprint JSON must include cross-sketch arrow label")
+        XCTAssertTrue(textBlock.contains("Phone Body"), "Blueprint JSON must include every sketch layer")
+    }
+
+    func testSketchMeUndoRedoStackRestoresShapesConnectionsAndPhotos() throws {
+        var stack = UndoStack<SketchDocument>()
+        var doc = SketchDocument()
+        XCTAssertFalse(stack.canUndo)
+        XCTAssertFalse(stack.canRedo)
+
+        // Step 1: Draw a box on Top
+        stack.record(doc)
+        let box = SketchItem(plane: .top, kind: .solid, label: "Plate", geometry: .rectangle(center: .zero, size: SIMD2(50, 40), cornerRadius: 4))
+        doc.sketches[0].items.append(box)
+        XCTAssertTrue(stack.canUndo)
+        XCTAssertEqual(doc.sketches[0].items.count, 1)
+
+        // Step 2: Add a second sketch + connection arrow
+        stack.record(doc)
+        let s2 = SketchLayer(name: "Sketch 2", color: .amber)
+        doc.sketches.append(s2)
+        doc.connections.append(SketchConnection(kind: .hingeJoin, fromSketchID: doc.sketches[0].id, toSketchID: s2.id, label: "Fold"))
+        XCTAssertEqual(doc.sketches.count, 2)
+        XCTAssertEqual(doc.connections.count, 1)
+
+        // ⌘Z undoes Step 2 cleanly
+        guard let afterUndo1 = stack.undo(current: doc) else { XCTFail("Expected undo step"); return }
+        doc = afterUndo1
+        XCTAssertEqual(doc.sketches.count, 1)
+        XCTAssertEqual(doc.connections.count, 0)
+        XCTAssertEqual(doc.sketches[0].items.count, 1)
+        XCTAssertTrue(stack.canRedo)
+
+        // Second ⌘Z undoes Step 1 cleanly
+        guard let afterUndo2 = stack.undo(current: doc) else { XCTFail("Expected second undo step"); return }
+        doc = afterUndo2
+        XCTAssertEqual(doc.sketches[0].items.count, 0)
+        XCTAssertFalse(stack.canUndo)
+
+        // ⇧⌘Z redoes Step 1 & Step 2 cleanly
+        doc = try XCTUnwrap(stack.redo(current: doc))
+        XCTAssertEqual(doc.sketches[0].items.count, 1)
+        doc = try XCTUnwrap(stack.redo(current: doc))
+        XCTAssertEqual(doc.sketches.count, 2)
+        XCTAssertEqual(doc.connections.count, 1)
+        XCTAssertFalse(stack.canRedo)
     }
 }

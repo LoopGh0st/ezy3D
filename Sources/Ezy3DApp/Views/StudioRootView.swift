@@ -58,9 +58,10 @@ struct StudioRootView: View {
     @State private var openToolCategory: StudioToolCategory? = nil
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Main 3-pane studio workspace
-            HStack(spacing: 0) {
+        ZStack {
+            VStack(spacing: 0) {
+                // Main 3-pane studio workspace
+                HStack(spacing: 0) {
                 if viewModel.showPartsTree {
                     PartsTreeSidebar(viewModel: viewModel)
                     Divider()
@@ -183,7 +184,15 @@ struct StudioRootView: View {
 
             // Minimal Bottom Status Bar
             statusBar
+            }
+
+            if viewModel.isSketchMeOpen {
+                SketchMeStudioView(viewModel: viewModel)
+                    .zIndex(80)
+                    .transition(.opacity.combined(with: .scale(scale: 0.985)))
+            }
         }
+        .animation(.spring(response: 0.24, dampingFraction: 0.86), value: viewModel.isSketchMeOpen)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button {
@@ -543,6 +552,20 @@ struct StudioRootView: View {
             }
 
             toolbarHairlineDivider
+
+            let sketchReady = viewModel.document.sketchStudio.savedForMCPAt != nil
+            modePillButton(
+                title: sketchReady && !viewModel.isSketchMeOpen ? "Sketch •" : "Sketch Me",
+                icon: "pencil.and.outline",
+                active: viewModel.isSketchMeOpen,
+                accent: .pink,
+                helpText: "Sketch Me · 2.5D Beta (⇧⌘K) — multi-sketch & photo tracing studio for Engine, ezy3D AI & MCP"
+            ) {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    openToolCategory = nil
+                    viewModel.toggleSketchMe()
+                }
+            }
 
             modePillButton(
                 title: "Assemblo",
@@ -2613,7 +2636,12 @@ private struct QuickToolRingOverlay: View {
                 isActive: viewModel.toolMode == .stick, isDisabled: viewModel.evaluatedParts.count < 2
             ) { viewModel.toggleStickMode() },
 
-            // Pro Studio (Cyan / Teal / Mint)
+            // Pro Studio (Pink / Cyan / Teal / Mint)
+            QuickToolRingEntry(
+                id: "sketchMe", shortLabel: "Sketch Me", fullTitle: "Sketch Me (2.5D Beta)", shortcut: "⇧⌘K",
+                symbol: "pencil.and.outline", accent: .pink,
+                isActive: viewModel.isSketchMeOpen, isDisabled: false
+            ) { viewModel.toggleSketchMe() },
             QuickToolRingEntry(
                 id: "assemblo", shortLabel: "Assemblo", fullTitle: "Assemblo", shortcut: "A",
                 symbol: "magnet", accent: .cyan,

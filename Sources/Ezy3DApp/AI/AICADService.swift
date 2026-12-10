@@ -188,6 +188,20 @@ public struct AIChatMessage: Identifiable, Equatable, Sendable {
     }
 }
 
+// MARK: - Multimodal Image Attachment (Used by Sketch Me -> ezy3D AI Vision!)
+
+public struct AIImageAttachment: Equatable, Sendable {
+    public var label: String
+    public var mimeType: String
+    public var data: Data
+
+    public init(label: String, mimeType: String = "image/png", data: Data) {
+        self.label = label
+        self.mimeType = mimeType
+        self.data = data
+    }
+}
+
 // MARK: - Multi-Provider HTTP Client
 
 public enum AIServiceError: Error, LocalizedError {
@@ -217,7 +231,8 @@ public enum AICADService {
         prompt: String,
         sceneJSON: String,
         history: [AIChatMessage],
-        settings: AISettings
+        settings: AISettings,
+        images: [AIImageAttachment] = []
     ) async throws -> AICADResponse {
         let key = settings.activeAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if settings.provider.requiresAPIKey && key.isEmpty {
@@ -243,7 +258,8 @@ public enum AICADService {
                 model: settings.activeModel,
                 systemPrompt: AICADPromptBuilder.systemPrompt,
                 history: recentHistory,
-                userTurn: userTurn
+                userTurn: userTurn,
+                images: images
             )
         case .openAI:
             rawText = try await callOpenAICompatible(
@@ -253,7 +269,8 @@ public enum AICADService {
                 systemPrompt: AICADPromptBuilder.systemPrompt,
                 history: recentHistory,
                 userTurn: userTurn,
-                enforceJSONMode: true
+                enforceJSONMode: true,
+                images: images
             )
         case .anthropic:
             rawText = try await callAnthropic(
@@ -261,7 +278,8 @@ public enum AICADService {
                 model: settings.activeModel,
                 systemPrompt: AICADPromptBuilder.systemPrompt,
                 history: recentHistory,
-                userTurn: userTurn
+                userTurn: userTurn,
+                images: images
             )
         case .customOpenAICompatible:
             rawText = try await callOpenAICompatible(
@@ -271,7 +289,8 @@ public enum AICADService {
                 systemPrompt: AICADPromptBuilder.systemPrompt,
                 history: recentHistory,
                 userTurn: userTurn,
-                enforceJSONMode: false
+                enforceJSONMode: false,
+                images: images
             )
         }
 
@@ -386,7 +405,8 @@ public enum AICADService {
         model: String,
         systemPrompt: String,
         history: [AIChatMessage],
-        userTurn: String
+        userTurn: String,
+        images: [AIImageAttachment] = []
     ) async throws -> String {
         let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
         let encodedKey = apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? apiKey
@@ -399,7 +419,16 @@ public enum AICADService {
             let role = msg.role == .user ? "user" : "model"
             contents.append(["role": role, "parts": [["text": msg.text]]])
         }
-        contents.append(["role": "user", "parts": [["text": userTurn]]])
+        var userParts: [[String: Any]] = [["text": userTurn]]
+        for img in images {
+            userParts.append([
+                "inline_data": [
+                    "mime_type": img.mimeType,
+                    "data": img.data.base64EncodedString()
+                ]
+            ])
+        }
+        contents.append(["role": "user", "parts": userParts])
 
         let body: [String: Any] = [
             "systemInstruction": ["parts": [["text": systemPrompt]]],
@@ -439,7 +468,8 @@ public enum AICADService {
         systemPrompt: String,
         history: [AIChatMessage],
         userTurn: String,
-        enforceJSONMode: Bool
+        enforceJSONMode: Bool,
+        images: [AIImageAttachment] = []
     ) async throws -> String {
         guard let url = URL(string: endpointURL), url.scheme != nil else {
             throw AIServiceError.invalidEndpointURL(endpointURL)
@@ -451,7 +481,18 @@ public enum AICADService {
         for msg in history {
             messages.append(["role": msg.role == .user ? "user" : "assistant", "content": msg.text])
         }
-        messages.append(["role": "user", "content": userTurn])
+        if images.isEmpty {
+            messages.append(["role": "user", "content": userTurn])
+        } else {
+            var contentArray: [[String: Any]] = [["type": "text", "text": userTurn]]
+            for img in images {
+                contentArray.append([
+                    "type": "image_url",
+                    "image_url": ["url": "data:\(img.mimeType);base64,\(img.data.base64EncodedString())"]
+                ])
+            }
+            messages.append(["role": "user", "content": contentArray])
+        }
 
         var body: [String: Any] = [
             "model": model,
@@ -494,7 +535,8 @@ public enum AICADService {
         model: String,
         systemPrompt: String,
         history: [AIChatMessage],
-        userTurn: String
+        userTurn: String,
+        images: [AIImageAttachment] = []
     ) async throws -> String {
         guard let url = URL(string: "https://api.anthropic.com/v1/messages") else {
             throw AIServiceError.invalidEndpointURL("Anthropic API")
@@ -504,7 +546,23 @@ public enum AICADService {
         for msg in history {
             messages.append(["role": msg.role == .user ? "user" : "assistant", "content": msg.text])
         }
-        messages.append(["role": "user", "content": userTurn])
+        if images.isEmpty {
+            messages.append(["role": "user", "content": userTurn])
+        } else {
+            var contentBlocks: [[String: Any]] = []
+            for img in images {
+                contentBlocks.append([
+                    "type": "image",
+                    "source": [
+                        "type": "base64",
+                        "media_type": img.mimeType,
+                        "data": img.data.base64EncodedString()
+                    ]
+                ])
+            }
+            contentBlocks.append(["type": "text", "text": userTurn])
+            messages.append(["role": "user", "content": contentBlocks])
+        }
 
         let body: [String: Any] = [
             "model": model,

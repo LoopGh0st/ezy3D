@@ -8,7 +8,7 @@ if [[ "${1:-}" == "--rebuild" || ! -d "$APP_PATH" ]]; then
   "$ROOT_DIR/scripts/build-app.sh" release
 fi
 
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist" 2>/dev/null || echo "1.8.3")"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist" 2>/dev/null || echo "2.0.0")"
 ARCH="$(uname -m)"
 VOL_NAME="ezy3D ${VERSION}"
 DMG_FINAL="$ROOT_DIR/build/ezy3D-${VERSION}-macOS-${ARCH}.dmg"

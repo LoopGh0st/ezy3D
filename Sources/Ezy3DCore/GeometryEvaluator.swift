@@ -323,6 +323,35 @@ public final class GeometryEvaluator {
                     resultWorld = baseWorld.subtracting(combinedCutters)
                 }
                 localSolid = resultWorld.transformed(by: localToWorld.inverse)
+
+            case .intersect:
+                var accWorld = evaluateNode(
+                    visibleChildren[0],
+                    parentWorldMatrix: localToWorld,
+                    isRoot: false,
+                    rootHostLocalBBox: &unusedBBox,
+                    holePreviews: &holePreviews,
+                    cutterPreviews: &cutterPreviews,
+                    hingeAxes: &hingeAxes,
+                    slideAxes: &slideAxes
+                )
+                for nextChild in visibleChildren.dropFirst() {
+                    guard !accWorld.isEmpty else { break }
+                    let nextWorld = evaluateNode(
+                        nextChild,
+                        parentWorldMatrix: localToWorld,
+                        isRoot: false,
+                        rootHostLocalBBox: &unusedBBox,
+                        holePreviews: &holePreviews,
+                        cutterPreviews: &cutterPreviews,
+                        hingeAxes: &hingeAxes,
+                        slideAxes: &slideAxes
+                    )
+                    if !nextWorld.isEmpty {
+                        accWorld = accWorld.intersecting(nextWorld)
+                    }
+                }
+                localSolid = accWorld.transformed(by: localToWorld.inverse)
             }
         }
 

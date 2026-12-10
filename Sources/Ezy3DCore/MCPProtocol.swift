@@ -68,6 +68,7 @@ public protocol MCPCADHost: AnyObject {
     func mcpClearScene() -> String
     func mcpSetCameraPreset(_ presetName: String) -> String
     func mcpRenderScreenshot(view: String, width: Int, height: Int, showOverhangs: Bool?, savePath: String?) throws -> MCPRenderResult
+    func mcpGetSketchPackage(sketchName: String?, view: String, includeImages: Bool, width: Int, height: Int) -> SketchExportPackage
     func mcpRecordActivity(method: String, summary: String, isError: Bool)
 }
 
@@ -79,13 +80,17 @@ public extension MCPCADHost {
     func mcpRenderScreenshot(view: String, width: Int, height: Int, showOverhangs: Bool?, savePath: String?) throws -> MCPRenderResult {
         throw NSError(domain: "ezy3D.MCP", code: 501, userInfo: [NSLocalizedDescriptionKey: "Offscreen viewport rendering is unavailable on this headless host."])
     }
+
+    func mcpGetSketchPackage(sketchName: String?, view: String, includeImages: Bool, width: Int, height: Int) -> SketchExportPackage {
+        SketchExportPackage(blueprintJSON: "{\"sketches\":[],\"connections\":[]}", sheets: [])
+    }
 }
 
 // MARK: - MCP JSON-RPC 2.0 Router (Streamable HTTP 2025-03-26 + 2024-11-05 Compatible)
 
 public enum MCPProtocolRouter {
     public static let serverName = "ezy3d"
-    public static let serverVersion = "1.8.3"
+    public static let serverVersion = "2.0.0"
     public static let latestProtocolVersion = "2025-03-26"
 
     public struct RouteResult: Sendable {
@@ -514,6 +519,69 @@ public enum MCPProtocolRouter {
                 host.mcpRecordActivity(method: "screenshot", summary: error.localizedDescription, isError: true)
                 return fail(error.localizedDescription)
             }
+
+        case "get_sketch":
+            let sketchFilter = (arguments["sketchName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let viewMode = ((arguments["view"] as? String) ?? "all").lowercased()
+            let includeImages: Bool = {
+                if let num = arguments["includeImages"] as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() {
+                    return num.boolValue
+                }
+                return (arguments["includeImages"] as? Bool) ?? true
+            }()
+            let rawW = (arguments["width"] as? NSNumber)?.intValue ?? 960
+            let rawH = (arguments["height"] as? NSNumber)?.intValue ?? 640
+            let w = max(320, min(1400, rawW))
+            let h = max(240, min(1000, rawH))
+            let saveDir = (arguments["saveDir"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let pkg = host.mcpGetSketchPackage(
+                sketchName: (sketchFilter?.isEmpty == false) ? sketchFilter : nil,
+                view: viewMode,
+                includeImages: includeImages,
+                width: w,
+                height: h
+            )
+
+            var contentBlocks: [[String: Any]] = []
+            var savedFiles: [String] = []
+            if let dir = saveDir, !dir.isEmpty {
+                let dirURL = URL(fileURLWithPath: dir, isDirectory: true)
+                try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                for sheet in pkg.sheets {
+                    let safeTag = sheet.viewTag.replacingOccurrences(of: " ", with: "_").replacingOccurrences(of: "/", with: "_")
+                    let outURL = dirURL.appendingPathComponent("sketch_\(safeTag).png")
+                    if (try? sheet.pngData.write(to: outURL, options: .atomic)) != nil {
+                        savedFiles.append(outURL.path)
+                    }
+                }
+            }
+
+            for sheet in pkg.sheets {
+                contentBlocks.append([
+                    "type": "image",
+                    "data": sheet.pngData.base64EncodedString(),
+                    "mimeType": "image/png"
+                ])
+            }
+            var textPayload = pkg.blueprintJSON
+            if !savedFiles.isEmpty {
+                textPayload += "\n\nSAVED_SKETCH_PNGS:\n" + savedFiles.joined(separator: "\n")
+            }
+            contentBlocks.append([
+                "type": "text",
+                "text": textPayload
+            ])
+
+            host.mcpRecordActivity(
+                method: "get_sketch",
+                summary: "Sent Sketch Me blueprint (\(pkg.sheets.count) rendered image\(pkg.sheets.count == 1 ? "" : "s"))",
+                isError: false
+            )
+            return [
+                "content": contentBlocks,
+                "isError": false
+            ]
 
         default:
             return fail("Unknown tool: \(name)")
@@ -946,6 +1014,25 @@ public enum MCPProtocolRouter {
                         "height": ["type": "integer", "description": "Image height in pixels (180..960, default 420)"],
                         "showOverhangs": ["type": "boolean", "description": "Optional: highlight steep overhangs in orange/red in this render only."],
                         "savePath": ["type": "string", "description": "Optional absolute file path to also save the rendered PNG on disk."]
+                    ]
+                ]
+            ],
+            [
+                "name": "get_sketch",
+                "description": "Read the user's Sketch Me 2.5D multi-sketch blueprint saved in ezy3D. Returns rendered PNG sheets (3D Angled assembly overview + per-view orthographic drawings WITH any traced reference photos visible) AND the exact millimeter JSON blueprint of all sketches, semantic shapes (solids, holes, screw holes, screws, gears, hinges), and cross-sketch connection arrows.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "view": [
+                            "type": "string",
+                            "enum": ["all", "overview", "top", "front", "right", "left", "back", "bottom"],
+                            "description": "Which sketch views to render as PNG images (default 'all' returns the 3D Angled overview + all active views with reference images)."
+                        ],
+                        "sketchName": ["type": "string", "description": "Optional name filter to inspect a single sketch layer."],
+                        "includeImages": ["type": "boolean", "description": "Return rendered PNG sheets alongside the millimeter JSON blueprint (default true)."],
+                        "width": ["type": "integer", "description": "Rendered overview PNG width in pixels (320..1400, default 960)."],
+                        "height": ["type": "integer", "description": "Rendered overview PNG height in pixels (240..1000, default 640)."],
+                        "saveDir": ["type": "string", "description": "Optional directory path to also write the rendered sketch PNG sheets on disk."]
                     ]
                 ]
             ],

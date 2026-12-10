@@ -394,6 +394,9 @@ public final class StudioViewModel: ObservableObject {
     public var isPointerInsideViewport: Bool = false
     private var commandDoubleTapDetector = CommandDoubleTapDetector()
 
+    // v1.9.0 Sketch Me — Dedicated 2.5D Multi-Sketch & Reference-Image CAD Studio
+    @Published public var isSketchMeOpen: Bool = false
+
     public var allPrintBeds: [PrintBedPreset] {
         PrintBedPreset.all + customPrintBeds
     }
@@ -409,6 +412,7 @@ public final class StudioViewModel: ObservableObject {
 
     private let evaluator = GeometryEvaluator()
     private var undoStack = UndoStack<DesignDocument>()
+    private var sketchUndoStack = UndoStack<SketchDocument>()
     private var colorCursor: Int = 0
     private var toastDismissTask: Task<Void, Never>?
     nonisolated(unsafe) private var flagsMonitor: Any?
@@ -530,8 +534,10 @@ public final class StudioViewModel: ObservableObject {
 
     // MARK: - Computed Selection Helpers
 
-    public var canUndo: Bool { undoStack.canUndo }
-    public var canRedo: Bool { undoStack.canRedo }
+    public var canUndo: Bool { isSketchMeOpen ? sketchUndoStack.canUndo : undoStack.canUndo }
+    public var canRedo: Bool { isSketchMeOpen ? sketchUndoStack.canRedo : undoStack.canRedo }
+    public var canUndoSketch: Bool { sketchUndoStack.canUndo }
+    public var canRedoSketch: Bool { sketchUndoStack.canRedo }
 
     public var primarySelectedPartID: UUID? {
         if let first = selectionOrder.first, selectedPartIDs.contains(first) {
@@ -826,6 +832,10 @@ public final class StudioViewModel: ObservableObject {
     // MARK: - Undo / Redo
 
     public func undo() {
+        if isSketchMeOpen {
+            undoSketchMe()
+            return
+        }
         guard let prev = undoStack.undo(current: document) else { return }
         document = prev
         hasUnsavedChanges = true
@@ -834,11 +844,32 @@ public final class StudioViewModel: ObservableObject {
     }
 
     public func redo() {
+        if isSketchMeOpen {
+            redoSketchMe()
+            return
+        }
         guard let next = undoStack.redo(current: document) else { return }
         document = next
         hasUnsavedChanges = true
         sanitizeSelection()
         recomputeGeometry()
+    }
+
+    public func recordSketchUndo() {
+        sketchUndoStack.record(document.sketchStudio)
+        hasUnsavedChanges = true
+    }
+
+    public func undoSketchMe() {
+        guard let prev = sketchUndoStack.undo(current: document.sketchStudio) else { return }
+        document.sketchStudio = prev
+        hasUnsavedChanges = true
+    }
+
+    public func redoSketchMe() {
+        guard let next = sketchUndoStack.redo(current: document.sketchStudio) else { return }
+        document.sketchStudio = next
+        hasUnsavedChanges = true
     }
 
     private func sanitizeSelection() {
@@ -3438,6 +3469,7 @@ public final class StudioViewModel: ObservableObject {
             let loaded = try ProjectFileIO.load(from: url)
             document = loaded
             undoStack.clear()
+            sketchUndoStack.clear()
             selectedPartIDs = []
             selectionOrder = []
             selectedSubNodeID = nil
@@ -6015,6 +6047,7 @@ extension StudioViewModel: MCPCADHost {
         let loaded = try ProjectFileIO.load(from: url)
         document = loaded
         undoStack.clear()
+        sketchUndoStack.clear()
         selectedPartIDs = []
         selectionOrder = []
         selectedSubNodeID = nil
@@ -6209,12 +6242,299 @@ extension StudioViewModel: MCPCADHost {
         )
     }
 
+    public func mcpGetSketchPackage(
+        sketchName: String?,
+        view: String,
+        includeImages: Bool,
+        width: Int,
+        height: Int
+    ) -> SketchExportPackage {
+        SketchMeRenderer.buildExportPackage(
+            document: document.sketchStudio,
+            sketchNameFilter: sketchName,
+            viewMode: view,
+            includeImages: includeImages,
+            width: width,
+            height: height
+        )
+    }
+
     public func mcpRecordActivity(method: String, summary: String, isError: Bool) {
         mcpRequestCount += 1
         mcpRecentActivity.insert(MCPActivityEntry(method: method, summary: summary, isError: isError), at: 0)
         if mcpRecentActivity.count > 20 {
             mcpRecentActivity.removeLast(mcpRecentActivity.count - 20)
         }
+    }
+
+    // MARK: - v1.9.0 Sketch Me (2.5D Multi-Sketch, Reference Images, Angled View, AI & MCP Handoff)
+
+    public func toggleSketchMe() {
+        isQuickToolRingVisible = false
+        showStarterPrompt = false
+        isSketchMeOpen.toggle()
+    }
+
+    public func openSketchMe() {
+        isQuickToolRingVisible = false
+        showStarterPrompt = false
+        isSketchMeOpen = true
+    }
+
+    public func closeSketchMe() {
+        isSketchMeOpen = false
+    }
+
+    public func updateSketchStudio(recordUndo: Bool = true, _ mutate: (inout SketchDocument) -> Void) {
+        if recordUndo {
+            sketchUndoStack.record(document.sketchStudio)
+        }
+        mutate(&document.sketchStudio)
+        hasUnsavedChanges = true
+    }
+
+    /// Runs the offline 2.5D In-Engine Compiler to build every visible Sketch into watertight 3D `PartNode`s
+    /// (executing Screw → Hole fits, Gear ↔ Gear meshes, Hinges, Slides, and 2-View Silhouette Carving!).
+    public func buildSketchMeTo3D(closeAfterBuild: Bool = true) {
+        let sketchDoc = document.sketchStudio
+        let report = SketchMeBuilder.build(document: sketchDoc, evaluator: evaluator)
+        guard !report.generatedParts.isEmpty else {
+            let msg = report.warnings.first ?? "Draw at least one Solid, Gear, or Screw shape first!"
+            showToast(msg, isError: true)
+            return
+        }
+
+        recordUndo()
+        showStarterPrompt = false
+        let bedOffset = activeBedCenterXY
+        var newIDs: [UUID] = []
+        for var part in report.generatedParts {
+            part.transform.position.x += bedOffset.x
+            part.transform.position.y += bedOffset.y
+            document.parts.append(part)
+            newIDs.append(part.id)
+        }
+        selectedPartIDs = Set(newIDs)
+        selectionOrder = newIDs
+        recomputeGeometry()
+        frameCameraOnSelection()
+
+        if closeAfterBuild {
+            isSketchMeOpen = false
+        }
+
+        let partWord = report.generatedParts.count == 1 ? "part" : "parts"
+        if !report.appliedConnections.isEmpty {
+            showToast("Built \(report.generatedParts.count) \(partWord) + \(report.appliedConnections.count) smart connection\(report.appliedConnections.count == 1 ? "" : "s") ✓")
+        } else if let warn = report.warnings.first {
+            showToast("Built \(report.generatedParts.count) \(partWord) (\(warn))")
+        } else {
+            showToast("Built \(report.generatedParts.count) 3D \(partWord) from Sketch Me ✓")
+        }
+    }
+
+    /// Saves the active multi-sketch + reference images live in ezy3D for MCP (`get_sketch` tool)
+    /// and copies a handy prompt to the clipboard if desired.
+    public func saveSketchMeForMCP(copyPromptToClipboard: Bool = false) {
+        document.sketchStudio.savedForMCPAt = Date()
+        hasUnsavedChanges = true
+
+        if copyPromptToClipboard {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString("Read my Sketch Me blueprint from ezy3D using get_sketch and build it in 3D.", forType: .string)
+            showToast("Saved for MCP ✓ · Prompt copied — paste into Antigravity / Cursor / Claude!")
+        } else {
+            let sCount = document.sketchStudio.sketches.count
+            let cCount = document.sketchStudio.connections.count
+            let iCount = document.sketchStudio.totalReferenceImageCount
+            showToast("Saved for MCP ✓ (\(sCount) sketch\(sCount == 1 ? "" : "es"), \(cCount) link\(cCount == 1 ? "" : "s"), \(iCount) img)")
+        }
+    }
+
+    /// Sends the rendered Sketch Me multi-view sheets (3D Angled Overview + per-view sheets WITH reference photos!)
+    /// plus the exact millimeter JSON blueprint directly to ezy3D AI (Gemini / OpenAI / Claude multimodal Vision API!).
+    public func sendSketchMeToAI(extraInstructions: String = "") {
+        guard !aiIsGenerating else {
+            showToast("ezy3D AI is already generating a response…", isError: true)
+            return
+        }
+        if !aiSettings.isConfigured {
+            showAISettings = true
+            showToast("Add your \(aiSettings.provider.displayName) API key first, or click Save for MCP!", isError: true)
+            return
+        }
+
+        let pkg = SketchMeRenderer.buildExportPackage(
+            document: document.sketchStudio,
+            viewMode: "all",
+            includeImages: true,
+            width: 960,
+            height: 640
+        )
+
+        let attachments: [AIImageAttachment] = pkg.sheets.prefix(5).map {
+            AIImageAttachment(label: $0.title, mimeType: "image/png", data: $0.pngData)
+        }
+
+        let notePart = [
+            document.sketchStudio.globalPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
+            extraInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        ].filter { !$0.isEmpty }.joined(separator: "\n")
+
+        let fullPrompt = """
+        Build the 3D model(s) from my Sketch Me 2.5D multi-sketch blueprint attached as images + exact millimeter JSON below.
+        Respect every sketch layer as its own color-coded part, follow all traced reference images & proportions, and honor EVERY purple arrow connection (screw→screwHole fits, gear↔gear meshes, hinges, slides, and custom notes).
+
+        \(notePart.isEmpty ? "" : "USER DESIGN GOAL:\n\(notePart)\n\n")SKETCH ME 2.5D MILLIMETER BLUEPRINT JSON:
+        \(pkg.blueprintJSON)
+        """
+
+        let visibleSummary = "Sketch Me → ezy3D AI (\(document.sketchStudio.sketches.count) sketch\(document.sketchStudio.sketches.count == 1 ? "" : "es"), \(attachments.count) image\(attachments.count == 1 ? "" : "s"), \(document.sketchStudio.connections.count) connection\(document.sketchStudio.connections.count == 1 ? "" : "s"))"
+
+        isSketchMeOpen = false
+        showStarterPrompt = false
+        showAIAssistant = true
+
+        let historySnapshot = aiMessages
+        aiMessages.append(AIChatMessage(role: .user, text: visibleSummary))
+        aiIsGenerating = true
+
+        let sceneJSON = AICADPromptBuilder.serializeScene(
+            document: document,
+            evaluatedParts: evaluatedParts,
+            selectedPartIDs: selectedPartIDs,
+            selectedHoleID: selectedHoleID,
+            printability: printabilityReport
+        )
+        let activeSettings = aiSettings
+
+        aiActiveTask = Task { [weak self] in
+            do {
+                let response = try await AICADService.generateCADPlan(
+                    prompt: fullPrompt,
+                    sceneJSON: sceneJSON,
+                    history: historySnapshot,
+                    settings: activeSettings,
+                    images: attachments
+                )
+                guard let self, !Task.isCancelled else { return }
+                self.applyAICADResponse(response)
+                self.aiIsGenerating = false
+                self.aiActiveTask = nil
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.aiIsGenerating = false
+                self.aiActiveTask = nil
+                self.aiMessages.append(AIChatMessage(
+                    role: .error,
+                    text: error.localizedDescription
+                ))
+            }
+        }
+    }
+
+    /// Opens a native macOS image picker and imports the chosen photo (PNG/JPG/HEIC/WebP) onto `plane` of `sketchID`.
+    public func importReferenceImageForSketch(plane: SketchViewPlane, sketchID: UUID) {
+        let panel = NSOpenPanel()
+        panel.title = "Import Reference Image for \(plane.displayName) View"
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else {
+            return
+        }
+        attachReferenceImageData(data, fileName: url.lastPathComponent, plane: plane, sketchID: sketchID, isSnapshotFrom3D: false)
+    }
+
+    /// Pastes an image from the macOS clipboard (`⌘V`) directly onto `plane` of `sketchID`.
+    public func pasteReferenceImageForSketch(plane: SketchViewPlane, sketchID: UUID) -> Bool {
+        let pb = NSPasteboard.general
+        if let png = pb.data(forType: .png) {
+            return attachReferenceImageData(png, fileName: "Clipboard Image.png", plane: plane, sketchID: sketchID, isSnapshotFrom3D: false)
+        }
+        if let tiff = pb.data(forType: .tiff) {
+            return attachReferenceImageData(tiff, fileName: "Clipboard Image.png", plane: plane, sketchID: sketchID, isSnapshotFrom3D: false)
+        }
+        if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL],
+           let first = urls.first,
+           let data = try? Data(contentsOf: first) {
+            return attachReferenceImageData(data, fileName: first.lastPathComponent, plane: plane, sketchID: sketchID, isSnapshotFrom3D: false)
+        }
+        showToast("No image found in clipboard", isError: true)
+        return false
+    }
+
+    /// Captures the live 3D ezy3D Metal viewport from `plane`'s orthographic angle and attaches it directly
+    /// as a traceable reference background so the user can sketch edits & red arrows right over their live 3D model!
+    public func capture3DSnapshotForSketch(plane: SketchViewPlane, sketchID: UUID) {
+        guard !evaluatedParts.isEmpty else {
+            showToast("Place a 3D model on the bed first to snapshot it", isError: true)
+            return
+        }
+        do {
+            let rendered = try mcpRenderScreenshot(view: plane.rawValue, width: 960, height: 640, showOverhangs: false, savePath: nil)
+            // Auto-size image roughly to the live 3D model's bounding width on this view
+            var box = BoundingBox3D.zero
+            for p in evaluatedParts { box = box.union(p.boundingBox) }
+            let approxW: Double = {
+                switch plane {
+                case .top, .bottom, .front, .back: return max(50.0, box.size.x * 1.45)
+                case .right, .left:                return max(50.0, box.size.y * 1.45)
+                }
+            }()
+            if let ref = SketchImageCodec.makeReferenceImage(
+                from: rendered.pngData,
+                fileName: "3D \(plane.displayName) Snapshot.png",
+                targetWidthMM: approxW,
+                maxEdgePx: 1200,
+                isSnapshotFrom3D: true
+            ) {
+                var calibrated = ref
+                if plane.isSideElevation {
+                    calibrated.centerMM = SIMD2(0, max(0, box.center.z))
+                }
+                updateSketchStudio { doc in
+                    if let idx = doc.sketches.firstIndex(where: { $0.id == sketchID }) {
+                        doc.sketches[idx].setReferenceImage(calibrated, for: plane)
+                    }
+                }
+                showToast("Captured live 3D \(plane.displayName) view into Sketch Me ✓")
+            }
+        } catch {
+            showToast("Could not snapshot 3D view: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    @discardableResult
+    public func attachReferenceImageData(
+        _ data: Data,
+        fileName: String,
+        plane: SketchViewPlane,
+        sketchID: UUID,
+        isSnapshotFrom3D: Bool = false
+    ) -> Bool {
+        guard let ref = SketchImageCodec.makeReferenceImage(
+            from: data,
+            fileName: fileName,
+            targetWidthMM: 90.0,
+            maxEdgePx: 1400,
+            isSnapshotFrom3D: isSnapshotFrom3D
+        ) else {
+            showToast("Unsupported image file: \(fileName)", isError: true)
+            return false
+        }
+        var placed = ref
+        if plane.isSideElevation {
+            placed.centerMM = SIMD2(0, placed.heightMM * 0.5)
+        }
+        updateSketchStudio { doc in
+            if let idx = doc.sketches.firstIndex(where: { $0.id == sketchID }) {
+                doc.sketches[idx].setReferenceImage(placed, for: plane)
+            }
+        }
+        showToast("Imported \"\(fileName)\" onto \(plane.displayName) view ✓")
+        return true
     }
 }
 

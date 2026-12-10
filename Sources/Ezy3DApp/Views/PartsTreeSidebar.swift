@@ -142,7 +142,11 @@ private struct PartTreeNodeRow: View {
         case .primitive(let spec):
             return spec.kind.symbolName
         case .boolean(let op, _):
-            return op == .union ? "square.on.square.intersection.dashed" : "square.on.square.squareshape.controlhandles"
+            switch op {
+            case .union:     return "square.on.square.intersection.dashed"
+            case .subtract:  return "square.on.square.squareshape.controlhandles"
+            case .intersect: return "square.on.square.dashed"
+            }
         case .importedMesh:
             return "cube.fill"
         case .slice:

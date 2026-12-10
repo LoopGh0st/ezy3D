@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.8.3-blue" alt="Version 1.8.3" />
+  <img src="https://img.shields.io/badge/version-2.0.0-blue" alt="Version 2.0.0" />
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20(Apple%20Silicon)-black?logo=apple" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Windows-Coming%20Soon-0078D6" alt="Windows Coming Soon" />
   <img src="https://img.shields.io/badge/engine-Metal%20%2B%20Manifold%20v4-orange" alt="Metal + Manifold v4" />
@@ -75,9 +75,15 @@
   <em>Double-tap ⌘ ⌘ Quick Tool Ring over a watertight Desk Clamp Cup Holder with braced breakaway supports, outer brim, and M18 threads</em>
 </p>
 
+### Sketch Me — 2.5D (Beta) Multi-Sketch & Photo Studio
+- **6-Face 2.5D Sketching + Live `3D Angled` View**: Draw across `Top`, `Front`, `Right`, `Left`, `Back`, and `Bottom` orthographic views with cross-view ghost alignment guides, full `⌘Z` / `⇧⌘Z` undo & redo, and an interactive **`3D Angled`** view (both floating corner card and full orbit tab) projecting every side's drawing into 3D space.
+- **Reference Photos & 1-Line 1:1 Scale Calibration**: Import, drag-and-drop, paste (`⌘V`), or click **`3D Snap`** to trace over real photos or your live 3D model, then drag a single calibration line to lock any photo to exact real-world millimeters.
+- **Multiple Connected Sketches & Smart CAD Arrows**: Create multiple color-coded sketches on the visual **`Board`** and connect them with purple arrows — `Screw → Screw Hole` auto-fits diameter & thread pitch, `Gear ↔ Gear` auto-meshes center distance & opposite helix, plus print-in-place `Hinge` and `Slide` joins.
+- **Hybrid Output (Offline 2.5D Engine · Multimodal AI · Live MCP)**: Build watertight 3D parts locally via **Build 2.5D (Beta)**, send annotated PNGs + photos + millimeter JSON straight to **ezy3D AI** (Gemini / OpenAI / Claude Vision), or click **Save for MCP** to expose everything via `get_sketch`.
+
 ### AI CAD Copilot & Built-In Live MCP Server
-- **BYOK AI Assistant**: Connect your own API key (stored locally with `0600` permissions) to create and modify live parametric models with natural language.
-- **Built-In Live MCP Server (with Live 3D Visual Inspection)**: ezy3D runs a local Streamable HTTP Model Context Protocol server (`http://127.0.0.1:41932/mcp`, spec `2025-03-26`) exposing **23 live CAD tools** — including offscreen 4× MSAA Metal `screenshot` rendering from any camera angle (with optional overhang heatmap) — so AI agents can see and inspect your 3D models, create shapes, cut holes, generate gears, assemble parts, optimize supports, run collision tests, and export `.3MF`/`.STL` files directly in your open window.
+- **BYOK AI Assistant (Multimodal Vision)**: Connect your own API key (stored locally with `0600` permissions) to create and modify live parametric models with natural language or Sketch Me visual blueprints.
+- **Built-In Live MCP Server (Live 3D Screenshots & Sketches)**: ezy3D runs a local Streamable HTTP Model Context Protocol server (`http://127.0.0.1:41932/mcp`, spec `2025-03-26`) exposing **24 live CAD tools** — including offscreen 4× MSAA Metal `screenshot` rendering and multimodal `get_sketch` blueprint inspection — so AI agents can see your 3D models and 2.5D sketches, create shapes, cut holes, generate gears, assemble parts, optimize supports, run collision tests, and export `.3MF`/`.STL` files directly in your open window.
 
 <p align="center">
   <img src="docs/screenshots/ai-connect.jpg" width="380" alt="ezy3D AI — Connect Gemini, OpenAI, Claude, or Local LLM + MCP Server" />
@@ -92,7 +98,7 @@
 ## Installation
 
 ### macOS — Download `.DMG` (Recommended)
-1. Download **`ezy3D-1.8.3-macOS-arm64.dmg`** from the [Releases](../../releases) page.
+1. Download **`ezy3D-2.0.0-macOS-arm64.dmg`** from the [Releases](../../releases) page.
 2. Open the `.dmg` and drag **ezy3D.app** into **Applications**.
 3. If macOS Gatekeeper warns on first launch (unsigned indie build), right-click **ezy3D.app → Open**, or run:
    ```bash
@@ -108,16 +114,16 @@
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/UsamaZahrani-coder/ezy3D.git
+git clone https://github.com/LoopGh0st/ezy3D.git
 cd ezy3D
 
-# 2. Run the full test suite (63 watertight CAD & feature tests)
+# 2. Run the full test suite (66 watertight CAD & feature tests)
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 
 # 3. Build standalone macOS app bundle (build/ezy3D.app)
 ./scripts/build-app.sh
 
-# 4. Build compressed installer DMG (build/ezy3D-1.8.3-macOS-arm64.dmg)
+# 4. Build compressed installer DMG (build/ezy3D-2.0.0-macOS-arm64.dmg)
 ./scripts/build-dmg.sh
 ```
 
@@ -142,7 +148,7 @@ Verify the server is running:
 curl http://127.0.0.1:41932/health
 ```
 
-**Exposed MCP Tools (23):** `get_scene`, `screenshot`, `apply_cad_actions`, `add_shape`, `modify_part`, `add_hole`, `hollow_and_lid`, `add_gear`, `morpho_shape`, `add_sweet_teeth`, `check_printability`, `assemblo`, `print_prep`, `smart_supports`, `test_modelo`, `export_model`, `save_project`, `open_project`, `import_file`, `set_camera`, `undo`, `redo`, `clear_scene`.
+**Exposed MCP Tools (24):** `get_scene`, `screenshot`, `get_sketch`, `apply_cad_actions`, `add_shape`, `modify_part`, `add_hole`, `hollow_and_lid`, `add_gear`, `morpho_shape`, `add_sweet_teeth`, `check_printability`, `assemblo`, `print_prep`, `smart_supports`, `test_modelo`, `export_model`, `save_project`, `open_project`, `import_file`, `set_camera`, `undo`, `redo`, `clear_scene`.
 
 ---
 
@@ -152,6 +158,8 @@ curl http://127.0.0.1:41932/health
 | :--- | :--- |
 | **Hold `⌃ Control` + Drag** | Show & drag live 3D resize handles on any selected shape, hole, or bolt shaft |
 | **`⌘ ⌘`** (Double-Tap Command) | Open / close Radial Quick Tool Ring |
+| **`⇧⌘K`** | Open / close **Sketch Me** (2.5D Beta & Photo Studio) |
+| **`⌘Z`** / **`⇧⌘Z`** | Undo / Redo (works inside both 3D Studio & Sketch Me) |
 | **Right-Click** (on object) | Edit object or individual merged sub-parts in place |
 | **Right-Drag** / **Scroll** | Orbit camera / Zoom |
 | **`Space`** | Click any face to orient that face flat onto the print bed |

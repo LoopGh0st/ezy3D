@@ -286,6 +286,7 @@ public struct HoleSpec: Codable, Equatable, Hashable, Identifiable, Sendable {
 public enum BooleanOp: String, Codable, Equatable, Hashable, Sendable {
     case union
     case subtract
+    case intersect
 }
 
 public struct ImportedMeshData: Codable, Equatable, Hashable, Sendable {
@@ -1827,6 +1828,8 @@ public struct DesignDocument: Codable, Equatable, Sendable {
     public var isPrintLayoutActive: Bool
     /// v1.5.0 Print Prep settings (built-in 3D-printable Brim / Mouse Ears & Breakaway Supports exported into STL/3MF!).
     public var printPrep: PrintPrepSpec
+    /// v1.9.0 Sketch Me 2.5D multi-sketch & reference-image blueprint workspace saved right inside the `.ezy3d` project.
+    public var sketchStudio: SketchDocument
 
     public init(
         name: String = "Untitled",
@@ -1835,7 +1838,8 @@ public struct DesignDocument: Codable, Equatable, Sendable {
         parts: [PartNode] = [],
         assembledPoseSnapshots: [String: Transform3D] = [:],
         isPrintLayoutActive: Bool = false,
-        printPrep: PrintPrepSpec = PrintPrepSpec()
+        printPrep: PrintPrepSpec = PrintPrepSpec(),
+        sketchStudio: SketchDocument = SketchDocument()
     ) {
         self.name = name
         self.printBed = printBed
@@ -1844,10 +1848,11 @@ public struct DesignDocument: Codable, Equatable, Sendable {
         self.assembledPoseSnapshots = assembledPoseSnapshots
         self.isPrintLayoutActive = isPrintLayoutActive
         self.printPrep = printPrep
+        self.sketchStudio = sketchStudio
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, printBed, bedCount, parts, assembledPoseSnapshots, isPrintLayoutActive, printPrep
+        case name, printBed, bedCount, parts, assembledPoseSnapshots, isPrintLayoutActive, printPrep, sketchStudio
     }
 
     public init(from decoder: Decoder) throws {
@@ -1859,5 +1864,6 @@ public struct DesignDocument: Codable, Equatable, Sendable {
         assembledPoseSnapshots = try c.decodeIfPresent([String: Transform3D].self, forKey: .assembledPoseSnapshots) ?? [:]
         isPrintLayoutActive = try c.decodeIfPresent(Bool.self, forKey: .isPrintLayoutActive) ?? false
         printPrep = try c.decodeIfPresent(PrintPrepSpec.self, forKey: .printPrep) ?? PrintPrepSpec()
+        sketchStudio = try c.decodeIfPresent(SketchDocument.self, forKey: .sketchStudio) ?? SketchDocument()
     }
 }

@@ -141,6 +141,44 @@ struct StarterShapeSheet: View {
                     .buttonStyle(.plain)
                 }
 
+                // Sketch Me 2.5D & Photo Studio Banner
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        viewModel.openSketchMe()
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "pencil.and.outline")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(.pink)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text("Sketch Me — 2.5D Multi-Sketch & Photo Studio")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                Text("2.5D BETA")
+                                    .font(.system(size: 8.5, weight: .heavy, design: .rounded))
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color.orange.opacity(0.22), in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Color.orange.opacity(0.55), lineWidth: 0.8))
+                                    .foregroundStyle(.orange)
+                            }
+                            Text("Draw on Top/Front/Side views or trace photos · Connect screws, hinges & gears · Build in 3D or send to AI / MCP")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Text("Open Studio →")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.pink)
+                    }
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 10)
+                    .background(Color.pink.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.pink.opacity(0.32), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+
                 // Footer
                 HStack(spacing: 8) {
                     Button {
