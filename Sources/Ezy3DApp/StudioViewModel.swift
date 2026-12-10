@@ -167,6 +167,10 @@ public final class StudioViewModel: ObservableObject {
     @Published public var stickAlignFaceCenters: Bool = true
     @Published public var stickAutoMerge: Bool = true
 
+    /// Hook registered by ViewportContainerView so MCP `screenshot` can render crisp offscreen Metal PNGs.
+    var offscreenRenderHandler: ((Int, Int, OrbitCamera?, RenderSceneSnapshot?) -> Data?)? = nil
+    var isDarkModeAppearance: Bool = true
+
     // Hold-Control tactile resize dots state
     @Published public var isControlPressed: Bool = false
     @Published public var hoveredResizeHandleID: String? = nil
@@ -973,6 +977,7 @@ public final class StudioViewModel: ObservableObject {
         let spec = Text3DSpec(
             text: rawText.isEmpty ? "ezy3D" : rawText,
             fontStyle: fontStyle ?? textDraft.fontStyle,
+            customFontName: textDraft.customFontName,
             sizeMM: max(4.0, sizeMM ?? max(12.0, textDraft.sizeMM)),
             heightMM: 3.5,
             hasBackingPlate: true,
@@ -3026,6 +3031,7 @@ public final class StudioViewModel: ObservableObject {
         let att = TextAttachment(
             text: textDraft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "ezy3D" : textDraft.text,
             fontStyle: textDraft.fontStyle,
+            customFontName: textDraft.customFontName,
             mode: textDraft.mode,
             sizeMM: max(5.0, textDraft.sizeMM),
             depthMM: max(0.6, textDraft.depthMM),
@@ -6095,6 +6101,112 @@ extension StudioViewModel: MCPCADHost {
         }
         frameCameraOnSelection()
         return "Framed camera on scene."
+    }
+
+    public func mcpRenderScreenshot(
+        view: String,
+        width: Int,
+        height: Int,
+        showOverhangs: Bool?,
+        savePath: String?
+    ) throws -> MCPRenderResult {
+        guard let renderHandler = offscreenRenderHandler else {
+            throw NSError(domain: "ezy3D.MCP", code: 503, userInfo: [NSLocalizedDescriptionKey: "Metal viewport renderer is not initialized yet."])
+        }
+
+        let snap = RenderSceneSnapshot(
+            evaluatedParts: evaluatedParts,
+            selectedPartIDs: [],
+            selectedHoleID: nil,
+            hoveredPartID: nil,
+            hoveredHoleID: nil,
+            bedSize: SIMD2<Double>(document.printBed.width, document.printBed.depth),
+            bedCount: document.bedCount,
+            activeBedIndex: activeBedIndex,
+            isDarkMode: isDarkModeAppearance,
+            showOverhangHeatmap: showOverhangs ?? showOverhangHeatmap,
+            overhangAngleDeg: overhangThresholdDeg,
+            sectionPlaneEnabled: showSectionView,
+            sectionAxis: sectionAxis,
+            sectionOffsetMM: sectionOffsetMM,
+            sectionFlipped: sectionFlipped,
+            isTestModeloMode: toolMode == .testModelo,
+            testPartTransforms: toolMode == .testModelo ? testPartTransforms : [:],
+            testMechanisms: toolMode == .testModelo ? testMechanisms : [],
+            testCollisionMeshes: toolMode == .testModelo ? testCollisionReport.collisions.map(\.renderMesh) : [],
+            testCollidingPartIDs: toolMode == .testModelo ? testCollisionReport.collidingPartIDs : [],
+            printPrepBrimMesh: (!evaluatedPrintPrep.brimRenderMesh.isEmpty && toolMode != .testModelo) ? evaluatedPrintPrep.brimRenderMesh : nil,
+            printPrepSupportMesh: (!evaluatedPrintPrep.supportRenderMesh.isEmpty && toolMode != .testModelo) ? evaluatedPrintPrep.supportRenderMesh : nil,
+            isPrintPrepMode: toolMode == .printPrep
+        )
+
+        let lower = view.lowercased()
+        var renderCam = camera
+        if lower != "current" {
+            var box = BoundingBox3D.zero
+            for p in evaluatedParts {
+                box = box.union(p.boundingBox)
+            }
+            if box.isEmpty {
+                renderCam.target = SIMD3<Double>(0, 0, 8)
+                renderCam.distance = max(165.0, max(document.printBed.width, document.printBed.depth) * 1.1)
+            } else {
+                renderCam.target = box.center
+                let radius = max(16.0, simd_length(box.size) * 0.5)
+                renderCam.distance = min(max(radius * 2.65, 55.0), 2600.0)
+            }
+
+            switch lower {
+            case "iso", "3d":
+                renderCam.azimuth = -0.68
+                renderCam.elevation = 0.56
+            case "iso_back", "isoback", "back_iso":
+                renderCam.azimuth = .pi - 0.68
+                renderCam.elevation = 0.56
+            case "top":
+                renderCam.azimuth = 0.0
+                renderCam.elevation = 1.52
+            case "bottom":
+                renderCam.azimuth = 0.0
+                renderCam.elevation = -1.48
+            case "front":
+                renderCam.azimuth = 0.0
+                renderCam.elevation = 0.02
+            case "back":
+                renderCam.azimuth = .pi
+                renderCam.elevation = 0.02
+            case "left":
+                renderCam.azimuth = -.pi * 0.5
+                renderCam.elevation = 0.02
+            case "right":
+                renderCam.azimuth = .pi * 0.5
+                renderCam.elevation = 0.02
+            default:
+                renderCam.azimuth = -0.68
+                renderCam.elevation = 0.56
+            }
+        }
+
+        guard let pngData = renderHandler(width, height, renderCam, snap) else {
+            throw NSError(domain: "ezy3D.MCP", code: 500, userInfo: [NSLocalizedDescriptionKey: "Failed to render offscreen Metal PNG."])
+        }
+
+        var writtenPath: String? = nil
+        if let sp = savePath, !sp.isEmpty {
+            let url = URL(fileURLWithPath: sp)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try pngData.write(to: url, options: .atomic)
+            writtenPath = url.path
+        }
+
+        return MCPRenderResult(
+            pngData: pngData,
+            width: width,
+            height: height,
+            view: lower,
+            savedPath: writtenPath,
+            partCount: evaluatedParts.count
+        )
     }
 
     public func mcpRecordActivity(method: String, summary: String, isError: Bool) {

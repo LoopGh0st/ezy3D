@@ -307,10 +307,10 @@ public enum AICADPromptBuilder {
         `{ "type": "add_honeycomb", "target": "name, id, or 'selected'", "face": "top|bottom|front|back|left|right", "cellSizeMM": 8, "wallThicknessMM": 1.8, "outerBorderMM": 3.5, "isThrough": true, "depthMM": 3, "rotationDeg": 0 }`
 
     13. `add_text` (Stamp 3D text onto a face of a part):
-        `{ "type": "add_text", "target": "name, id, or 'selected'", "text": "HELLO", "face": "top|bottom|front|back|left|right", "mode": "emboss|engrave|cutThrough", "fontStyle": "boldSans|rounded|serif|mono", "sizeMM": 10, "depthMM": 1.5, "offsetU": 0, "offsetV": 0, "rotationDeg": 0 }`
+        `{ "type": "add_text", "target": "name, id, or 'selected'", "text": "HELLO", "face": "top|bottom|front|back|left|right", "mode": "emboss|engrave|cutThrough", "fontStyle": "boldSans|rounded|serif|mono", "fontName": "optional macOS font e.g. Geeza Pro, Damascus, Diwan Thuluth, Avenir Next", "sizeMM": 10, "depthMM": 1.5, "offsetU": 0, "offsetV": 0, "rotationDeg": 0 }`
 
     14. `add_standalone_text` (Standalone 3D text plaque resting flat on Z=0):
-        `{ "type": "add_standalone_text", "text": "ezy3D", "name": "Plaque", "fontStyle": "boldSans|rounded|serif|mono", "sizeMM": 18, "heightMM": 4, "hasBackingPlate": true, "backingThicknessMM": 2, "color": "studioBlue", "position": [0, 0] }`
+        `{ "type": "add_standalone_text", "text": "ezy3D", "name": "Plaque", "fontStyle": "boldSans|rounded|serif|mono", "fontName": "optional macOS font e.g. Geeza Pro, Baghdad, Snell Roundhand", "sizeMM": 18, "heightMM": 4, "hasBackingPlate": true, "backingThicknessMM": 2, "color": "studioBlue", "position": [0, 0] }`
 
     15. `pattern_part` (Grid or Circular Ring repeat of a part):
         `{ "type": "pattern_part", "target": "name, id, or 'selected'", "kind": "linear|circular", "countX": 2, "countY": 2, "spacingXMM": 40, "spacingYMM": 40, "count": 6, "radiusMM": 30, "rotateCopies": true }`
@@ -1103,10 +1103,12 @@ public enum AICADExecutor {
                 let mode: TextStampMode = modeRaw.contains("engrave") ? .engrave : (modeRaw.contains("cut") ? .cutThrough : .emboss)
                 let fontRaw = (action.string("fontStyle", "font") ?? "boldSans").lowercased()
                 let font: TextFontStyle = fontRaw.contains("round") ? .rounded : (fontRaw.contains("mono") || fontRaw.contains("tech") ? .mono : (fontRaw.contains("serif") ? .serif : .boldSans))
+                let customFont = action.string("fontName", "customFontName")
 
                 let stamp = TextAttachment(
                     text: textStr,
                     fontStyle: font,
+                    customFontName: customFont,
                     mode: mode,
                     sizeMM: max(3.0, action.double("sizeMM", "size") ?? 10.0),
                     depthMM: max(0.4, action.double("depthMM", "depth", "height") ?? 1.5),
@@ -1125,9 +1127,11 @@ public enum AICADExecutor {
                 let textStr = action.string("text", "label") ?? "ezy3D"
                 let fontRaw = (action.string("fontStyle", "font") ?? "boldSans").lowercased()
                 let font: TextFontStyle = fontRaw.contains("round") ? .rounded : (fontRaw.contains("mono") || fontRaw.contains("tech") ? .mono : (fontRaw.contains("serif") ? .serif : .boldSans))
+                let customFont = action.string("fontName", "customFontName")
                 let spec = Text3DSpec(
                     text: textStr,
                     fontStyle: font,
+                    customFontName: customFont,
                     sizeMM: max(5.0, action.double("sizeMM", "size") ?? 18.0),
                     heightMM: max(0.8, action.double("heightMM", "height") ?? 4.0),
                     hasBackingPlate: action.bool("hasBackingPlate", "backingPlate") ?? true,

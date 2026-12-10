@@ -1,7 +1,10 @@
+import CoreGraphics
 import Ezy3DCore
 import Foundation
+import ImageIO
 import Metal
 import MetalKit
+import UniformTypeIdentifiers
 import simd
 
 struct FrameUniforms {
@@ -273,11 +276,147 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
         }
 
         guard let enc = cmdBuf.makeRenderCommandEncoder(descriptor: passDesc) else { return }
+        let scale = Float(view.window?.backingScaleFactor ?? 2.0)
+        encodeScene(into: enc, drawableSize: view.drawableSize, backingScale: scale, renderCamera: camera)
+
+        enc.endEncoding()
+        cmdBuf.present(drawable)
+        cmdBuf.commit()
+    }
+
+    /// Renders the live 3D Metal scene offscreen with full 4× MSAA into a crisp PNG Data buffer
+    /// (without disturbing the user's active camera or viewport window).
+    func renderOffscreenPNG(
+        width: Int,
+        height: Int,
+        overrideCamera: OrbitCamera? = nil,
+        snapshotOverride: RenderSceneSnapshot? = nil
+    ) -> Data? {
+        let w = max(120, min(1920, width))
+        let h = max(90, min(1440, height))
+
+        let savedSnapshot = snapshot
+        if let overrideSnap = snapshotOverride {
+            snapshot = overrideSnap
+        }
+        defer { snapshot = savedSnapshot }
+
+        let msaaColorDesc = MTLTextureDescriptor()
+        msaaColorDesc.textureType = .type2DMultisample
+        msaaColorDesc.pixelFormat = .bgra8Unorm
+        msaaColorDesc.width = w
+        msaaColorDesc.height = h
+        msaaColorDesc.sampleCount = 4
+        msaaColorDesc.storageMode = .private
+        msaaColorDesc.usage = .renderTarget
+
+        let resolveColorDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: w,
+            height: h,
+            mipmapped: false
+        )
+        resolveColorDesc.storageMode = device.hasUnifiedMemory ? .shared : .managed
+        resolveColorDesc.usage = [.renderTarget, .shaderRead]
+
+        let msaaDepthDesc = MTLTextureDescriptor()
+        msaaDepthDesc.textureType = .type2DMultisample
+        msaaDepthDesc.pixelFormat = .depth32Float
+        msaaDepthDesc.width = w
+        msaaDepthDesc.height = h
+        msaaDepthDesc.sampleCount = 4
+        msaaDepthDesc.storageMode = .private
+        msaaDepthDesc.usage = .renderTarget
+
+        guard let msaaColorTex = device.makeTexture(descriptor: msaaColorDesc),
+              let resolveColorTex = device.makeTexture(descriptor: resolveColorDesc),
+              let msaaDepthTex = device.makeTexture(descriptor: msaaDepthDesc),
+              let cmdBuf = commandQueue.makeCommandBuffer() else {
+            return nil
+        }
+
+        let passDesc = MTLRenderPassDescriptor()
+        passDesc.colorAttachments[0].texture = msaaColorTex
+        passDesc.colorAttachments[0].resolveTexture = resolveColorTex
+        passDesc.colorAttachments[0].loadAction = .clear
+        passDesc.colorAttachments[0].storeAction = .multisampleResolve
+        if snapshot.isDarkMode {
+            passDesc.colorAttachments[0].clearColor = MTLClearColor(red: 0.088, green: 0.095, blue: 0.112, alpha: 1.0)
+        } else {
+            passDesc.colorAttachments[0].clearColor = MTLClearColor(red: 0.925, green: 0.933, blue: 0.948, alpha: 1.0)
+        }
+        passDesc.depthAttachment.texture = msaaDepthTex
+        passDesc.depthAttachment.loadAction = .clear
+        passDesc.depthAttachment.clearDepth = 1.0
+        passDesc.depthAttachment.storeAction = .dontCare
+
+        guard let enc = cmdBuf.makeRenderCommandEncoder(descriptor: passDesc) else { return nil }
+        let renderCam = overrideCamera ?? camera
+        encodeScene(
+            into: enc,
+            drawableSize: CGSize(width: w, height: h),
+            backingScale: 1.0,
+            renderCamera: renderCam
+        )
+        enc.endEncoding()
+
+        if !device.hasUnifiedMemory, let blit = cmdBuf.makeBlitCommandEncoder() {
+            blit.synchronize(resource: resolveColorTex)
+            blit.endEncoding()
+        }
+
+        cmdBuf.commit()
+        cmdBuf.waitUntilCompleted()
+
+        let bytesPerRow = w * 4
+        var pixels = [UInt8](repeating: 0, count: bytesPerRow * h)
+        resolveColorTex.getBytes(
+            &pixels,
+            bytesPerRow: bytesPerRow,
+            from: MTLRegionMake2D(0, 0, w, h),
+            mipmapLevel: 0
+        )
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        // BGRA8Unorm in little-endian memory; noneSkipFirst produces a crisp opaque PNG with zero alpha bleed from grid blending
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let cgImage = CGImage(
+                  width: w,
+                  height: h,
+                  bitsPerComponent: 8,
+                  bitsPerPixel: 32,
+                  bytesPerRow: bytesPerRow,
+                  space: colorSpace,
+                  bitmapInfo: bitmapInfo,
+                  provider: provider,
+                  decode: nil,
+                  shouldInterpolate: true,
+                  intent: .defaultIntent
+              ) else {
+            return nil
+        }
+
+        let pngData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(pngData, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return pngData as Data
+    }
+
+    private func encodeScene(
+        into enc: MTLRenderCommandEncoder,
+        drawableSize: CGSize,
+        backingScale: Float,
+        renderCamera: OrbitCamera
+    ) {
         transientBuffers.removeAll(keepingCapacity: true)
 
-        let aspect = view.drawableSize.height > 0 ? Double(view.drawableSize.width / view.drawableSize.height) : 1.0
-        let vp = camera.viewProjectionMatrix(aspect: aspect).toFloat4x4()
-        let eye = camera.eyePosition
+        let aspect = drawableSize.height > 0 ? Double(drawableSize.width / drawableSize.height) : 1.0
+        let vp = renderCamera.viewProjectionMatrix(aspect: aspect).toFloat4x4()
+        let eye = renderCamera.eyePosition
 
         let critRad = Float(max(20.0, min(80.0, snapshot.overhangAngleDeg)) * .pi / 180.0)
         let warnRad = Float(max(10.0, min(70.0, snapshot.overhangAngleDeg - 10.0)) * .pi / 180.0)
@@ -300,8 +439,8 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
             bedSizeAndViewport: SIMD4<Float>(
                 Float(snapshot.bedSize.x),
                 Float(snapshot.bedSize.y),
-                Float(max(1.0, view.drawableSize.width)),
-                Float(max(1.0, view.drawableSize.height))
+                Float(max(1.0, drawableSize.width)),
+                Float(max(1.0, drawableSize.height))
             ),
             overhangParams: SIMD4<Float>(
                 snapshot.showOverhangHeatmap ? 1.0 : 0.0,
@@ -551,7 +690,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
         if let guides = snapshot.activeHoleEdgeGuides {
             let hostColor = hostPartColor(for: guides.hostPartID)
             let inverted = hostColor.invertedGuideColors
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
             let halfWidthPx: Float = max(1.6, 1.35 * backingScale)
 
             enc.setRenderPipelineState(thickLinePipeline)
@@ -575,7 +713,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
 
         // 7. Interactive 3-Axis Rotation Gizmo Rings
         if let gizmo = snapshot.rotationGizmo {
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
             enc.setRenderPipelineState(thickLinePipeline)
             enc.setDepthStencilState(depthAlwaysState)
             enc.setCullMode(.none)
@@ -586,7 +723,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
 
         // 7b. Spacebar Orient-by-Side Glowing Face Target Pad
         if let face = snapshot.orientHoveredFace {
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
             enc.setRenderPipelineState(thickLinePipeline)
             enc.setDepthStencilState(depthAlwaysState)
             enc.setCullMode(.none)
@@ -602,7 +738,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
 
         // 7c. Morpho Interactive 3D Clay Sculpt Brush Ring (exact live radius circle + Push Out / Push In arrow!)
         if let pick = snapshot.morphoBrushPick {
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
             enc.setRenderPipelineState(thickLinePipeline)
             enc.setDepthStencilState(depthAlwaysState)
             enc.setCullMode(.none)
@@ -619,7 +754,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
 
         // 8. Face-to-Face Stick & Merge Target Pads & Connecting Preview Line
         if snapshot.stickAnchorFace != nil || snapshot.stickHoveredFace != nil {
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
             enc.setRenderPipelineState(thickLinePipeline)
             enc.setDepthStencilState(depthAlwaysState)
             enc.setCullMode(.none)
@@ -689,7 +823,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
                 drawGhost(buffers: bufsB, color: colorB, encoder: enc)
             }
 
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
             enc.setRenderPipelineState(thickLinePipeline)
             enc.setDepthStencilState(depthAlwaysState)
             enc.setCullMode(.none)
@@ -709,7 +842,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
         }
 
         if !snapshot.activeHingeAxes.isEmpty {
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
             enc.setRenderPipelineState(thickLinePipeline)
             enc.setDepthStencilState(depthAlwaysState)
             enc.setCullMode(.none)
@@ -753,7 +885,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
             }
 
             // Crisp slide-travel axis line + double arrow tips
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
             enc.setRenderPipelineState(thickLinePipeline)
             enc.setDepthStencilState(depthAlwaysState)
             enc.setCullMode(.none)
@@ -788,7 +919,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
         }
 
         if !snapshot.activeSlideAxes.isEmpty {
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
             enc.setRenderPipelineState(thickLinePipeline)
             enc.setDepthStencilState(depthAlwaysState)
             enc.setCullMode(.none)
@@ -808,7 +938,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
 
         // 8c. Straight-Line Cut Tool 3D laser slicing plane preview + targeted part outlines
         if let cutPlane = snapshot.activeCutPlane, cutPlane.segmentLengthMM >= 1.0 {
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
 
             // Compute depth span along cutPlane.depthDirection covering all visible objects
             var sceneBox = BoundingBox3D.zero
@@ -876,7 +1005,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
            let hoveredObjID = snapshot.fitHoveredPartID,
            let hoveredObj = snapshot.evaluatedParts.first(where: { $0.partID == hoveredObjID }),
            let targetPreview = snapshot.evaluatedParts.lazy.flatMap(\.holePreviews).first(where: { $0.holeID == targetHoleID }) {
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
             enc.setRenderPipelineState(thickLinePipeline)
             enc.setDepthStencilState(depthAlwaysState)
             enc.setCullMode(.none)
@@ -897,7 +1025,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
 
         // 10. Non-Destructive X-Ray Cross-Section Plane Outline Frame
         if snapshot.sectionPlaneEnabled, !snapshot.evaluatedParts.isEmpty {
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
             var sceneBox = BoundingBox3D.zero
             for p in snapshot.evaluatedParts {
                 sceneBox = sceneBox.union(p.boundingBox)
@@ -956,7 +1083,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
 
         // 11. Measure Tool 3D Caliper Line & Endpoint Ticks
         if let start = snapshot.measureStart, let end = snapshot.measureEnd ?? snapshot.measureHovered {
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
             let pA = SIMD3<Float>(Float(start.worldPoint.x), Float(start.worldPoint.y), Float(start.worldPoint.z))
             let pB = SIMD3<Float>(Float(end.worldPoint.x), Float(end.worldPoint.y), Float(end.worldPoint.z))
 
@@ -993,7 +1119,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
 
         // 12. Test-Modelo Joint Axes & Fusion-Style Glowing Crimson 3D Collision Volumes!
         if snapshot.isTestModeloMode {
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
 
             // 12a. Draw glowing motion joint axes (Gear axles, Hinge pins, Slide vectors, Screw axes)
             let enabledMechs = snapshot.testMechanisms.filter(\.isEnabled)
@@ -1067,7 +1192,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
 
         // 13. Assemblo Smart Magnetic Assembly — 60 FPS GPU Snap Ghost, Anchor Rings & Seam Connector Pins!
         if snapshot.isAssembloMode {
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
 
             // 13a. Live 60 FPS GPU Translucent Ghost of Moving Part at the Snapped Pose!
             if let snap = snapshot.assembloSnapPreview,
@@ -1179,7 +1303,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
 
         // 14b. Interactive Print Prep hover guides (Red highlight = click to delete pillar; Cyan pillar = click to add!)
         if snapshot.isPrintPrepMode && (snapshot.hoveredSupportAnchor != nil || snapshot.hoveredManualSupportTop != nil) {
-            let backingScale = Float(view.window?.backingScaleFactor ?? 2.0)
             enc.setRenderPipelineState(thickLinePipeline)
             enc.setDepthStencilState(depthAlwaysState)
             enc.setCullMode(.none)
@@ -1215,10 +1338,6 @@ final class MetalViewportRenderer: NSObject, MTKViewDelegate {
                 )
             }
         }
-
-        enc.endEncoding()
-        cmdBuf.present(drawable)
-        cmdBuf.commit()
     }
 
     private func drawPrintBeds(

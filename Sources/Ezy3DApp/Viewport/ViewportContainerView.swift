@@ -14,6 +14,14 @@ struct ViewportContainerView: NSViewRepresentable {
         mtkView.registerForDraggedTypes([.fileURL])
         if let renderer = MetalViewportRenderer(metalView: mtkView) {
             mtkView.renderer = renderer
+            viewModel.offscreenRenderHandler = { [weak renderer] width, height, overrideCam, overrideSnap in
+                renderer?.renderOffscreenPNG(
+                    width: width,
+                    height: height,
+                    overrideCamera: overrideCam,
+                    snapshotOverride: overrideSnap
+                )
+            }
             renderer.onCameraOrViewportChanged = { [weak mtkView] in
                 guard let mtkView else { return }
                 Task { @MainActor in
@@ -27,6 +35,7 @@ struct ViewportContainerView: NSViewRepresentable {
     func updateNSView(_ mtkView: InteractiveMTKView, context: Context) {
         mtkView.viewModel = viewModel
         guard let renderer = mtkView.renderer else { return }
+        viewModel.isDarkModeAppearance = (colorScheme == .dark)
         renderer.camera = viewModel.camera
         renderer.snapshot = RenderSceneSnapshot(
             evaluatedParts: viewModel.evaluatedParts,

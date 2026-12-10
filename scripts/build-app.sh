@@ -54,9 +54,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.8.2</string>
+    <string>1.8.3</string>
     <key>CFBundleVersion</key>
-    <string>182</string>
+    <string>183</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

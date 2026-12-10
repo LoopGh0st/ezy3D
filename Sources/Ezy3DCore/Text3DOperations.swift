@@ -3,11 +3,222 @@ import CoreText
 import Foundation
 import simd
 
+/// Represents an installed macOS font family resolved to its best 3D-printable face (Bold / SemiBold / Medium / Regular).
+public struct SystemFontEntry: Identifiable, Hashable, Sendable {
+    public var id: String { familyName }
+    public let familyName: String
+    public let postScriptName: String
+    public let displayName: String
+    public let supportsArabic: Bool
+    public let styleTag: String?
+
+    public init(
+        familyName: String,
+        postScriptName: String,
+        displayName: String,
+        supportsArabic: Bool,
+        styleTag: String? = nil
+    ) {
+        self.familyName = familyName
+        self.postScriptName = postScriptName
+        self.displayName = displayName
+        self.supportsArabic = supportsArabic
+        self.styleTag = styleTag
+    }
+}
+
+/// Discovers and caches all installed macOS system fonts (including Font Book user fonts),
+/// automatically tagging Arabic-capable fonts and curating 3D-print-friendly Arabic & English picks.
+public final class SystemFontCatalog: @unchecked Sendable {
+    public static let shared = SystemFontCatalog()
+
+    public let allFonts: [SystemFontEntry]
+    public let arabicFonts: [SystemFontEntry]
+    public let englishFonts: [SystemFontEntry]
+    public let featuredArabic: [SystemFontEntry]
+    public let featuredEnglish: [SystemFontEntry]
+
+    private let byLowerFamily: [String: SystemFontEntry]
+    private let byLowerPostScript: [String: SystemFontEntry]
+
+    private static let curatedArabicOrder: [(family: String, tag: String)] = [
+        ("Geeza Pro", "Modern Bold"),
+        ("Damascus", "Editorial"),
+        ("Baghdad", "Display Bold"),
+        ("Beirut", "Geometric"),
+        ("Diwan Thuluth", "Calligraphy"),
+        ("Diwan Kufi", "Modern Kufi"),
+        ("KufiStandardGK", "Bold Kufi"),
+        ("Al Bayan", "Classic Naskh"),
+        ("Farah", "Rounded"),
+        ("Muna", "Bold Modern"),
+        ("Waseem", "Handwritten"),
+        ("DecoType Naskh", "Traditional"),
+        ("Sana", "Stylized"),
+        ("Al Nile", "Clean")
+    ]
+
+    private static let curatedEnglishOrder: [(family: String, tag: String)] = [
+        ("Avenir Next", "Modern Sans"),
+        ("Futura", "Geometric"),
+        ("Baskerville", "Classic Serif"),
+        ("Didot", "Luxury Serif"),
+        ("Snell Roundhand", "Gift Script"),
+        ("Zapfino", "Calligraphy"),
+        ("Copperplate", "Engraved"),
+        ("Marker Felt", "Handwritten"),
+        ("American Typewriter", "Slab Serif"),
+        ("Chalkboard SE", "Playful"),
+        ("Impact", "Ultra Bold"),
+        ("Gill Sans", "Humanist")
+    ]
+
+    private init() {
+        let rawFamilies = (CTFontManagerCopyAvailableFontFamilyNames() as? [String] ?? [])
+            .filter { !$0.hasPrefix(".") }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+
+        let arabicTags = Dictionary(uniqueKeysWithValues: Self.curatedArabicOrder.map { ($0.family.lowercased(), $0.tag) })
+        let englishTags = Dictionary(uniqueKeysWithValues: Self.curatedEnglishOrder.map { ($0.family.lowercased(), $0.tag) })
+
+        var built: [SystemFontEntry] = []
+        built.reserveCapacity(rawFamilies.count)
+
+        for family in rawFamilies {
+            let psName = Self.pickBestPrintablePostScriptName(forFamily: family)
+            let supportsAr = Self.fontSupportsArabic(postScriptName: psName)
+            let tag = arabicTags[family.lowercased()] ?? englishTags[family.lowercased()]
+            built.append(SystemFontEntry(
+                familyName: family,
+                postScriptName: psName,
+                displayName: family,
+                supportsArabic: supportsAr,
+                styleTag: tag
+            ))
+        }
+
+        self.allFonts = built
+        self.arabicFonts = built.filter { $0.supportsArabic }
+        self.englishFonts = built.filter { !$0.supportsArabic }
+
+        var famMap: [String: SystemFontEntry] = [:]
+        var psMap: [String: SystemFontEntry] = [:]
+        for entry in built {
+            famMap[entry.familyName.lowercased()] = entry
+            psMap[entry.postScriptName.lowercased()] = entry
+        }
+        self.byLowerFamily = famMap
+        self.byLowerPostScript = psMap
+
+        self.featuredArabic = Self.curatedArabicOrder.compactMap { famMap[$0.family.lowercased()] }
+        self.featuredEnglish = Self.curatedEnglishOrder.compactMap { famMap[$0.family.lowercased()] }
+    }
+
+    /// Returns a clean human-readable display name for any stored family or PostScript name.
+    public func displayName(for customFontName: String) -> String {
+        let key = customFontName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let entry = byLowerFamily[key] ?? byLowerPostScript[key] {
+            return entry.displayName
+        }
+        return customFontName
+    }
+
+    /// Resolves `fontStyle` + optional `customFontName` (family or PostScript name) into a `CTFont`.
+    public func resolveCTFont(
+        fontStyle: TextFontStyle,
+        customFontName: String?,
+        pointSize: CGFloat
+    ) -> CTFont {
+        if let raw = customFontName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let key = raw.lowercased()
+            if let entry = byLowerFamily[key] ?? byLowerPostScript[key] {
+                return CTFontCreateWithName(entry.postScriptName as CFString, pointSize, nil)
+            }
+            // Allow arbitrary exact PostScript or family names installed on the machine
+            return CTFontCreateWithName(raw as CFString, pointSize, nil)
+        }
+        return CTFontCreateWithName(fontStyle.postScriptName as CFString, pointSize, nil)
+    }
+
+    /// Picks the strongest non-italic face in a font family (Bold -> SemiBold -> Medium -> Wide -> Regular)
+    /// so 3D-printed letters have durable, cleanly sliceable stroke walls.
+    private static func pickBestPrintablePostScriptName(forFamily family: String) -> String {
+        let desc = CTFontDescriptorCreateWithAttributes([kCTFontFamilyNameAttribute: family] as CFDictionary)
+        guard let matches = CTFontDescriptorCreateMatchingFontDescriptors(desc, nil) as? [CTFontDescriptor],
+              !matches.isEmpty else {
+            return family
+        }
+
+        func score(_ style: String, _ ps: String) -> Int {
+            let s = (style + " " + ps).lowercased()
+            var pts = 0
+            if s.contains("italic") || s.contains("oblique") || s.contains("slant") { pts -= 60 }
+            if s.contains("condensed") || s.contains("narrow") || s.contains("compressed") { pts -= 25 }
+            if s.contains("ultralight") || s.contains("thin") || s.contains("hairline") || s.contains("extralight") { pts -= 50 }
+            if s.contains("light") && !s.contains("ultralight") && !s.contains("extralight") { pts -= 20 }
+
+            if s.contains("bold") && !s.contains("semibold") && !s.contains("demibold") && !s.contains("extrabold") && !s.contains("ultrabold") {
+                pts += 100
+            } else if s.contains("semibold") || s.contains("demibold") {
+                pts += 88
+            } else if s.contains("wide") || s.contains("heavy") || s.contains("black") {
+                pts += 82
+            } else if s.contains("medium") {
+                pts += 70
+            } else if s.contains("regular") || s.contains("plain") || s.contains("roman") || s.contains("book") {
+                pts += 55
+            } else {
+                pts += 45
+            }
+            return pts
+        }
+
+        var bestPS = family
+        var bestScore = Int.min
+        for m in matches {
+            guard let ps = CTFontDescriptorCopyAttribute(m, kCTFontNameAttribute) as? String else { continue }
+            let st = (CTFontDescriptorCopyAttribute(m, kCTFontStyleNameAttribute) as? String) ?? ""
+            let sc = score(st, ps)
+            if sc > bestScore {
+                bestScore = sc
+                bestPS = ps
+            }
+        }
+        return bestPS
+    }
+
+    private static func fontSupportsArabic(postScriptName: String) -> Bool {
+        let font = CTFontCreateWithName(postScriptName as CFString, 24.0, nil)
+        // Check core Arabic letters: Alef (ا), Seen (س), Meem (م), Baa (ب)
+        var chars: [UniChar] = [0x0627, 0x0633, 0x0645, 0x0628]
+        var glyphs: [CGGlyph] = [0, 0, 0, 0]
+        guard CTFontGetGlyphsForCharacters(font, &chars, &glyphs, chars.count) else { return false }
+        return glyphs.allSatisfy { $0 != 0 }
+    }
+
+    /// Detects whether a string contains any Arabic script characters (for RTL layout and smart UI filtering).
+    public static func containsArabic(_ text: String) -> Bool {
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (0x0600...0x06FF).contains(v)
+                || (0x0750...0x077F).contains(v)
+                || (0x08A0...0x08FF).contains(v)
+                || (0xFB50...0xFDFF).contains(v)
+                || (0xFE70...0xFEFF).contains(v) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
 public enum Text3DBuilder {
-    /// Extracts crisp 2D closed contours (in mm, centered at `(0, 0)`) from any multi-line string using macOS CoreText.
+    /// Extracts crisp 2D closed contours (in mm, centered at `(0, 0)`) from any multi-line Arabic, English,
+    /// or mixed Unicode string using macOS CoreText + any installed system font.
     public static func extractContours(
         text: String,
         fontStyle: TextFontStyle,
+        customFontName: String? = nil,
         sizeMM: Double
     ) -> (contours: [[SIMD2<Double>]], widthMM: Double, heightMM: Double) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -16,9 +227,23 @@ public enum Text3DBuilder {
         let targetCapHeight = max(2.0, sizeMM)
         // Use a large reference font point size for high-precision glyph curves, then scale cleanly to exact mm!
         let refPtSize: CGFloat = 100.0
-        let font = CTFontCreateWithName(fontStyle.postScriptName as CFString, refPtSize, nil)
-        let capH = max(10.0, Double(CTFontGetCapHeight(font)))
-        let scale = targetCapHeight / capH
+        let font = SystemFontCatalog.shared.resolveCTFont(
+            fontStyle: fontStyle,
+            customFontName: customFontName,
+            pointSize: refPtSize
+        )
+
+        // Normalize visual height cleanly: some Arabic display fonts (e.g. Baghdad, KufiStandardGK) report
+        // unusually small capHeight (~34pt) relative to their ascent (~92pt), so clamp to a balanced reference!
+        let rawCapH = Double(CTFontGetCapHeight(font))
+        let rawAsc = Double(CTFontGetAscent(font))
+        let refHeight: Double
+        if rawAsc > 10.0 && (rawCapH < rawAsc * 0.55 || rawCapH > rawAsc * 1.15) {
+            refHeight = max(10.0, rawAsc * 0.72)
+        } else {
+            refHeight = max(10.0, rawCapH)
+        }
+        let scale = targetCapHeight / refHeight
         let lineSpacing = targetCapHeight * 1.28
 
         let lines = trimmed.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -29,9 +254,23 @@ public enum Text3DBuilder {
         var minY = Double.infinity, maxY = -Double.infinity
 
         for (lineIdx, lineStr) in lines.enumerated() {
-            let attrs: [NSAttributedString.Key: Any] = [
+            var attrs: [NSAttributedString.Key: Any] = [
                 NSAttributedString.Key(kCTFontAttributeName as String): font
             ]
+            // Enable true RTL paragraph direction whenever the line contains Arabic script so mixed text & punctuation lay out naturally!
+            if SystemFontCatalog.containsArabic(lineStr) {
+                var dir = CTWritingDirection.rightToLeft
+                let setting = withUnsafeBytes(of: &dir) { buf in
+                    CTParagraphStyleSetting(
+                        spec: .baseWritingDirection,
+                        valueSize: MemoryLayout<CTWritingDirection>.size,
+                        value: buf.baseAddress!
+                    )
+                }
+                let pStyle = CTParagraphStyleCreate([setting], 1)
+                attrs[NSAttributedString.Key(kCTParagraphStyleAttributeName as String)] = pStyle
+            }
+
             let attrStr = CFAttributedStringCreate(nil, lineStr as CFString, attrs as CFDictionary)!
             let ctLine = CTLineCreateWithAttributedString(attrStr)
             let runs = CTLineGetGlyphRuns(ctLine) as? [CTRun] ?? []
@@ -54,7 +293,7 @@ public enum Text3DBuilder {
                 for i in 0..<glyphCount {
                     var transform = CGAffineTransform(translationX: positions[i].x, y: positions[i].y)
                     guard let path = CTFontCreatePathForGlyph(runFont, glyphs[i], &transform) else { continue }
-                    let glyphPolys = flattenCGPath(path, scale: scale)
+                    let glyphPolys = normalizeGlyphWindingToCCW(flattenCGPath(path, scale: scale))
                     for poly in glyphPolys where poly.count >= 3 {
                         for p in poly {
                             lineMinX = min(lineMinX, p.x)
@@ -94,9 +333,35 @@ public enum Text3DBuilder {
         return (centered, max(1.0, maxX - minX), max(1.0, maxY - minY))
     }
 
+    /// Normalizes a single glyph's subpaths so outer contours are ALWAYS CCW (+area) and holes are CW (-area).
+    /// This ensures connected Arabic letters, cursive English scripts (Snell Roundhand / Zapfino), and mixed
+    /// TTF + OTF fallback runs fuse cleanly with NonZero union and zero pinholes at overlapping joins!
+    private static func normalizeGlyphWindingToCCW(_ polys: [[SIMD2<Double>]]) -> [[SIMD2<Double>]] {
+        guard !polys.isEmpty else { return polys }
+        var totalSignedArea2 = 0.0
+        for poly in polys where poly.count >= 3 {
+            var a2 = 0.0
+            for i in 0..<poly.count {
+                let p1 = poly[i]
+                let p2 = poly[(i + 1) % poly.count]
+                a2 += p1.x * p2.y - p2.x * p1.y
+            }
+            totalSignedArea2 += a2
+        }
+        if totalSignedArea2 < 0.0 {
+            return polys.map { Array($0.reversed()) }
+        }
+        return polys
+    }
+
     /// Builds a guaranteed-watertight standalone 3D text solid centered at `(0, 0, 0)` along Z (with optional base plaque).
     public static func buildStandaloneSolid(spec: Text3DSpec) -> ManifoldSolid {
-        let extracted = extractContours(text: spec.text, fontStyle: spec.fontStyle, sizeMM: spec.sizeMM)
+        let extracted = extractContours(
+            text: spec.text,
+            fontStyle: spec.fontStyle,
+            customFontName: spec.customFontName,
+            sizeMM: spec.sizeMM
+        )
         guard !extracted.contours.isEmpty else {
             // Keep a clean visible base plaque while the user clears the text field to type a new label!
             if spec.hasBackingPlate {
@@ -167,6 +432,7 @@ public enum Text3DBuilder {
         let extracted = extractContours(
             text: attachment.text,
             fontStyle: attachment.fontStyle,
+            customFontName: attachment.customFontName,
             sizeMM: attachment.sizeMM
         )
         guard !extracted.contours.isEmpty else { return .empty() }

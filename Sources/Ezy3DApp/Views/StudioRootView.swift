@@ -2316,6 +2316,7 @@ private struct QuickEditTextSheet: View {
 
     @State private var textString: String = ""
     @State private var fontStyle: TextFontStyle = .boldSans
+    @State private var customFontName: String? = nil
     @State private var stampMode: TextStampMode = .emboss
     @State private var sizeMM: Double = 10.0
     @State private var depthMM: Double = 1.6
@@ -2363,16 +2364,18 @@ private struct QuickEditTextSheet: View {
 
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Font")
+                        Text("Font (macOS · العربية & English)")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.secondary)
-                        Picker("Font", selection: $fontStyle) {
-                            ForEach(TextFontStyle.allCases) { f in
-                                Text(f.displayName).tag(f)
-                            }
+                        FontPickerButton(
+                            fontStyle: fontStyle,
+                            customFontName: customFontName,
+                            sampleText: textString
+                        ) { style, custom in
+                            fontStyle = style
+                            customFontName = custom
+                            applyLiveUpdate()
                         }
-                        .labelsHidden()
-                        .onChange(of: fontStyle) { _, _ in applyLiveUpdate() }
                     }
 
                     if isStamp {
@@ -2386,6 +2389,7 @@ private struct QuickEditTextSheet: View {
                                 }
                             }
                             .labelsHidden()
+                            .frame(width: 112)
                             .onChange(of: stampMode) { _, _ in applyLiveUpdate() }
                         }
                     }
@@ -2463,11 +2467,13 @@ private struct QuickEditTextSheet: View {
             case .standalone(_, _, _, let spec):
                 textString = spec.text
                 fontStyle = spec.fontStyle
+                customFontName = spec.customFontName
                 sizeMM = spec.sizeMM
                 depthMM = spec.heightMM
             case .stamp(_, _, _, let att):
                 textString = att.text
                 fontStyle = att.fontStyle
+                customFontName = att.customFontName
                 stampMode = att.mode
                 sizeMM = att.sizeMM
                 depthMM = att.depthMM
@@ -2485,6 +2491,7 @@ private struct QuickEditTextSheet: View {
             viewModel.updateStandaloneText(nodeID: nodeID, recordHistory: false) { spec in
                 spec.text = safeText
                 spec.fontStyle = fontStyle
+                spec.customFontName = customFontName
                 spec.sizeMM = max(4.0, sizeMM)
                 spec.heightMM = max(0.6, depthMM)
             }
@@ -2492,6 +2499,7 @@ private struct QuickEditTextSheet: View {
             viewModel.updateTextAttachment(partID: ownerID, textID: att.id, recordHistory: false) { item in
                 item.text = safeText
                 item.fontStyle = fontStyle
+                item.customFontName = customFontName
                 item.mode = stampMode
                 item.sizeMM = max(4.0, sizeMM)
                 item.depthMM = max(0.4, depthMM)

@@ -1586,10 +1586,22 @@ struct BottomFloatingActionBar: View {
             }
 
             HStack(spacing: 6) {
+                FontPickerButton(
+                    fontStyle: viewModel.textDraft.fontStyle,
+                    customFontName: viewModel.textDraft.customFontName,
+                    sampleText: viewModel.textDraft.text,
+                    compact: true
+                ) { style, custom in
+                    viewModel.textDraft.fontStyle = style
+                    viewModel.textDraft.customFontName = custom
+                    viewModel.refreshTextHoverIfActive()
+                }
+
                 ForEach(TextFontStyle.allCases) { style in
-                    let active = viewModel.textDraft.fontStyle == style
+                    let active = (viewModel.textDraft.customFontName == nil && viewModel.textDraft.fontStyle == style)
                     Button(style.displayName) {
                         viewModel.textDraft.fontStyle = style
+                        viewModel.textDraft.customFontName = nil
                         viewModel.refreshTextHoverIfActive()
                     }
                     .buttonStyle(.plain)

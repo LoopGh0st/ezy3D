@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.8.2-blue" alt="Version 1.8.2" />
+  <img src="https://img.shields.io/badge/version-1.8.3-blue" alt="Version 1.8.3" />
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20(Apple%20Silicon)-black?logo=apple" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Windows-Coming%20Soon-0078D6" alt="Windows Coming Soon" />
   <img src="https://img.shields.io/badge/engine-Metal%20%2B%20Manifold%20v4-orange" alt="Metal + Manifold v4" />
@@ -34,7 +34,7 @@
 ### Parametric & Direct 3D Modeling
 - **Starter Primitives & Hold-`⌃` Live Resize**: Box, Rounded Box, Cylinder, Cone, Sphere, Tube, Torus, Polygon Prism, Wedge, and 3D Text — hold **`⌃ Control`** on any selected shape, hole, or bolt shaft to reveal and drag live 3D resize handles (uniform corner scale, directional edge resize, blind hole depth, or shaft stretch), plus `Space`-click face orientation.
 - **Non-Destructive Booleans & Unified Inspector**: Merge and subtract shapes without losing history. Selecting any merged object surfaces **all constituent sub-parts, holes, texts, sweet teeth, honeycombs, gears, threads, shells, and chamfers** directly in a single Properties Inspector — or right-click directly on a part in the 3D viewport to edit any merged sub-part in place.
-- **3D Text, SVG & STL Remixing**: Standalone 3D text or face-mapped Emboss, Engrave, and Cut-Through stamps; `.SVG` logo/outline 3D extrusion; and `.STL` drag-and-drop import with auto-grounding and full boolean remixing.
+- **3D Text (Arabic, English & All macOS Fonts), SVG & STL Remixing**: Standalone 3D text or face-mapped Emboss, Engrave, and Cut-Through stamps with a searchable macOS Font Picker supporting all installed system & Font Book fonts (including 27+ Arabic fonts with full RTL shaping and seamless connected cursive letter extrusion); `.SVG` logo/outline 3D extrusion; and `.STL` drag-and-drop import with auto-grounding and full boolean remixing.
 - **Shells, Lids, Patterns & Cuts**: One-click Hollow/Shell + matching printable Lid, Linear & Circular Arrays (shapes & holes), Straight-Line Split Cut, Stick & Merge, Align/Distribute, and Mirror.
 
 <p align="center">
@@ -77,7 +77,7 @@
 
 ### AI CAD Copilot & Built-In Live MCP Server
 - **BYOK AI Assistant**: Connect your own API key (stored locally with `0600` permissions) to create and modify live parametric models with natural language.
-- **Built-In Live MCP Server**: ezy3D runs a local Streamable HTTP Model Context Protocol server (`http://127.0.0.1:41932/mcp`, spec `2025-03-26`) exposing **22 live CAD tools** so AI agents can inspect the scene, create shapes, cut holes, generate gears, assemble parts, optimize supports, run collision tests, and export `.3MF`/`.STL` files directly in your open window.
+- **Built-In Live MCP Server (with Live 3D Visual Inspection)**: ezy3D runs a local Streamable HTTP Model Context Protocol server (`http://127.0.0.1:41932/mcp`, spec `2025-03-26`) exposing **23 live CAD tools** — including offscreen 4× MSAA Metal `screenshot` rendering from any camera angle (with optional overhang heatmap) — so AI agents can see and inspect your 3D models, create shapes, cut holes, generate gears, assemble parts, optimize supports, run collision tests, and export `.3MF`/`.STL` files directly in your open window.
 
 <p align="center">
   <img src="docs/screenshots/ai-connect.jpg" width="380" alt="ezy3D AI — Connect Gemini, OpenAI, Claude, or Local LLM + MCP Server" />
@@ -92,7 +92,7 @@
 ## Installation
 
 ### macOS — Download `.DMG` (Recommended)
-1. Download **`ezy3D-1.8.2-macOS-arm64.dmg`** from the [Releases](../../releases) page.
+1. Download **`ezy3D-1.8.3-macOS-arm64.dmg`** from the [Releases](../../releases) page.
 2. Open the `.dmg` and drag **ezy3D.app** into **Applications**.
 3. If macOS Gatekeeper warns on first launch (unsigned indie build), right-click **ezy3D.app → Open**, or run:
    ```bash
@@ -111,13 +111,13 @@
 git clone https://github.com/UsamaZahrani-coder/ezy3D.git
 cd ezy3D
 
-# 2. Run the full test suite (61 watertight CAD & feature tests)
+# 2. Run the full test suite (63 watertight CAD & feature tests)
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 
 # 3. Build standalone macOS app bundle (build/ezy3D.app)
 ./scripts/build-app.sh
 
-# 4. Build compressed installer DMG (build/ezy3D-1.8.2-macOS-arm64.dmg)
+# 4. Build compressed installer DMG (build/ezy3D-1.8.3-macOS-arm64.dmg)
 ./scripts/build-dmg.sh
 ```
 
@@ -142,7 +142,7 @@ Verify the server is running:
 curl http://127.0.0.1:41932/health
 ```
 
-**Exposed MCP Tools (22):** `get_scene`, `apply_cad_actions`, `add_shape`, `modify_part`, `add_hole`, `hollow_and_lid`, `add_gear`, `morpho_shape`, `add_sweet_teeth`, `check_printability`, `assemblo`, `print_prep`, `smart_supports`, `test_modelo`, `export_model`, `save_project`, `open_project`, `import_file`, `set_camera`, `undo`, `redo`, `clear_scene`.
+**Exposed MCP Tools (23):** `get_scene`, `screenshot`, `apply_cad_actions`, `add_shape`, `modify_part`, `add_hole`, `hollow_and_lid`, `add_gear`, `morpho_shape`, `add_sweet_teeth`, `check_printability`, `assemblo`, `print_prep`, `smart_supports`, `test_modelo`, `export_model`, `save_project`, `open_project`, `import_file`, `set_camera`, `undo`, `redo`, `clear_scene`.
 
 ---
 
@@ -172,7 +172,7 @@ curl http://127.0.0.1:41932/health
 | [`Sources/CManifold`](Sources/CManifold) | Vendored Manifold v4 C++ watertight boolean & mesh kernel + C bridge |
 | [`Sources/Ezy3DCore`](Sources/Ezy3DCore) | Scene graph, non-destructive CSG evaluator, gears, threads, hinges, slides, Assemblo, Test-Modelo, Print Prep, Smart Supports, STL/3MF/SVG I/O, AI CAD engine, MCP protocol router |
 | [`Sources/Ezy3DApp`](Sources/Ezy3DApp) | Native SwiftUI macOS interface, Metal 3D viewport renderer, toolbars, Quick Tool Ring, unified Inspector, BYOK AI service, Streamable HTTP MCP server |
-| [`Tests/Ezy3DCoreTests`](Tests/Ezy3DCoreTests) | 61 automated tests verifying watertightness, clearances, collision math, print prep, exporters, and MCP routing |
+| [`Tests/Ezy3DCoreTests`](Tests/Ezy3DCoreTests) | 63 automated tests verifying watertightness, clearances, collision math, Arabic/macOS 3D text, print prep, exporters, and MCP routing |
 
 ---
 

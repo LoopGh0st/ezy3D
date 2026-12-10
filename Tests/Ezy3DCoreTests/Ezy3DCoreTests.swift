@@ -2874,10 +2874,10 @@ final class Ezy3DCoreTests: XCTestCase {
         XCTAssertEqual(notifRes.status, 202)
         XCTAssertNil(notifRes.json)
 
-        // 3. tools/list returns all 22 CAD tools (including v1.6.0 smart_supports)
+        // 3. tools/list returns all 23 CAD tools (including v1.8.3 screenshot render tool)
         let listRes = try callMCP(["jsonrpc": "2.0", "id": 2, "method": "tools/list"])
         let tools = (listRes.json?["result"] as? [String: Any])?["tools"] as? [[String: Any]]
-        XCTAssertEqual(tools?.count, 22)
+        XCTAssertEqual(tools?.count, 23)
 
         // 4. tools/call -> add_shape + hollow_and_lid(makeLid: true) + add_hole(USB-C)
         let addRes = try callMCP([
@@ -3116,6 +3116,16 @@ final class Ezy3DCoreTests: XCTestCase {
             func mcpRedo() -> Bool { false }
             func mcpClearScene() -> String { document.parts.removeAll(); return "Cleared" }
             func mcpSetCameraPreset(_ presetName: String) -> String { "OK" }
+            func mcpRenderScreenshot(view: String, width: Int, height: Int, showOverhangs: Bool?, savePath: String?) throws -> MCPRenderResult {
+                MCPRenderResult(
+                    pngData: Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
+                    width: width,
+                    height: height,
+                    view: view,
+                    savedPath: savePath,
+                    partCount: document.parts.count
+                )
+            }
             func mcpRecordActivity(method: String, summary: String, isError: Bool) {}
         }
 
@@ -3126,10 +3136,10 @@ final class Ezy3DCoreTests: XCTestCase {
             return res.responseData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         }
 
-        // 1. Server version reports 1.8.2
+        // 1. Server version reports 1.8.3
         let initResp = try callMCP(["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": ["protocolVersion": "2025-03-26"]])
         let serverInfo = ((initResp?["result"] as? [String: Any])?["serverInfo"] as? [String: Any])
-        XCTAssertEqual(serverInfo?["version"] as? String, "1.8.2")
+        XCTAssertEqual(serverInfo?["version"] as? String, "1.8.3")
 
         // 2. MCP add_gear(makeMate: true) creates 2 watertight meshing herringbone gears!
         let gearResp = try callMCP([
@@ -4167,5 +4177,136 @@ final class Ezy3DCoreTests: XCTestCase {
         XCTAssertEqual(DocumentOperations.collectTextStamps(in: finalMerged).count, 1)
         XCTAssertEqual(DocumentOperations.collectTextStamps(in: finalMerged).first?.item.text, "HELLO")
         XCTAssertEqual(DocumentOperations.collectHoles(in: finalMerged).count, 1)
+    }
+
+    func testMacOSArabicAndEnglishFontsExtrudeWatertight() throws {
+        let catalog = SystemFontCatalog.shared
+        XCTAssertGreaterThan(catalog.allFonts.count, 30, "Should discover installed macOS system fonts")
+        XCTAssertGreaterThan(catalog.arabicFonts.count, 5, "Should discover Arabic-capable macOS fonts")
+        XCTAssertTrue(SystemFontCatalog.containsArabic("أهلاً وسهلاً"))
+        XCTAssertFalse(SystemFontCatalog.containsArabic("Hello World"))
+
+        let evaluator = GeometryEvaluator()
+        // Verify Arabic connected cursive glyphs extrude watertight across multiple built-in Arabic fonts
+        let arabicSamples = ["Geeza Pro", "Damascus", "Baghdad", "Diwan Thuluth"]
+        for fontName in arabicSamples where catalog.allFonts.contains(where: { $0.familyName == fontName }) {
+            let spec = Text3DSpec(
+                text: "هدية خاصة",
+                fontStyle: .boldSans,
+                customFontName: fontName,
+                sizeMM: 12.0,
+                heightMM: 2.5,
+                hasBackingPlate: false
+            )
+            let node = PartNode.makeStandaloneText(spec: spec)
+            let ev = evaluator.evaluateTopLevel(part: node)
+            XCTAssertFalse(ev.solid.isEmpty, "Arabic text with \(fontName) should produce a solid")
+            XCTAssertTrue(ev.isWatertight, "Arabic text with \(fontName) should be watertight")
+            XCTAssertGreaterThan(ev.volumeMM3, 20.0, "Arabic text with \(fontName) should have non-trivial volume")
+            // Verify cap-height normalization prevents Baghdad/KufiStandardGK from exploding in size
+            XCTAssertLessThan(ev.boundingBox.size.y, 26.0, "Normalized height for \(fontName) should stay reasonable")
+        }
+
+        // Verify embossed Arabic text stamp on a card base stays watertight
+        var card = PartNode(
+            name: "Gift Card",
+            transform: Transform3D(position: SIMD3(0, 0, 1.5)),
+            content: .primitive(PrimitiveSpec(kind: .box, width: 90, depth: 56, height: 3))
+        )
+        card.texts = [
+            TextAttachment(
+                text: "مع خالص الحب",
+                fontStyle: .serif,
+                customFontName: "Geeza Pro",
+                mode: .emboss,
+                sizeMM: 10.0,
+                depthMM: 1.4,
+                surfacePoint: SIMD3(0, 0, 1.5),
+                surfaceNormal: SIMD3(0, 0, 1)
+            )
+        ]
+        let evCard = evaluator.evaluateTopLevel(part: card)
+        XCTAssertTrue(evCard.isWatertight)
+        XCTAssertGreaterThan(evCard.boundingBox.size.z, 4.0)
+
+        // Verify English custom macOS script/display font & Codable round-trip
+        let engSpec = Text3DSpec(
+            text: "Gift Card",
+            fontStyle: .serif,
+            customFontName: "Snell Roundhand",
+            sizeMM: 12.0,
+            heightMM: 2.0,
+            hasBackingPlate: false
+        )
+        let evEng = evaluator.evaluateTopLevel(part: PartNode.makeStandaloneText(spec: engSpec))
+        XCTAssertFalse(evEng.solid.isEmpty)
+        XCTAssertTrue(evEng.isWatertight)
+
+        let data = try JSONEncoder().encode(engSpec)
+        let decoded = try JSONDecoder().decode(Text3DSpec.self, from: data)
+        XCTAssertEqual(decoded.customFontName, "Snell Roundhand")
+    }
+
+    @MainActor
+    func testMCPScreenshotToolReturnsPNGImageContentAndMetadata() throws {
+        final class MockRenderHost: MCPCADHost {
+            func mcpGetSceneJSON() -> String { "{}" }
+            func mcpGetPrintabilityJSON(overhangThresholdDeg: Double?) -> String { "{}" }
+            func mcpRunTestModeloJSON(samples: Int, explodeFactor: Double, openInteractiveMode: Bool) -> String { "{}" }
+            func mcpApplyCADActions(_ actions: [AICADAction], summaryTitle: String?) -> AICADExecutionReport {
+                AICADExecutionReport(appliedSummaries: [], warnings: [], selectedPartIDs: [], didModifyDocument: false)
+            }
+            func mcpExportModel(format: String, path: String, selectedOnly: Bool) throws -> String { "" }
+            func mcpSaveProject(path: String) throws -> String { "" }
+            func mcpOpenProject(path: String) throws -> String { "" }
+            func mcpImportFile(path: String) throws -> String { "" }
+            func mcpUndo() -> Bool { false }
+            func mcpRedo() -> Bool { false }
+            func mcpClearScene() -> String { "" }
+            func mcpSetCameraPreset(_ presetName: String) -> String { "" }
+            func mcpRecordActivity(method: String, summary: String, isError: Bool) {}
+            func mcpRenderScreenshot(view: String, width: Int, height: Int, showOverhangs: Bool?, savePath: String?) throws -> MCPRenderResult {
+                XCTAssertEqual(view, "iso_back")
+                XCTAssertEqual(width, 640)
+                XCTAssertEqual(height, 420)
+                XCTAssertEqual(showOverhangs, true)
+                return MCPRenderResult(
+                    pngData: Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
+                    width: width,
+                    height: height,
+                    view: view,
+                    savedPath: savePath,
+                    partCount: 3
+                )
+            }
+        }
+
+        let host = MockRenderHost()
+        let listReq = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": "tools/list"])
+        let listRes = MCPProtocolRouter.handleJSONRPC(body: listReq, host: host)
+        let listJSON = try JSONSerialization.jsonObject(with: listRes.responseData!) as! [String: Any]
+        let tools = ((listJSON["result"] as! [String: Any])["tools"] as! [[String: Any]])
+        XCTAssertTrue(tools.contains(where: { ($0["name"] as? String) == "screenshot" }))
+
+        let callReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": [
+                "name": "screenshot",
+                "arguments": ["view": "iso_back", "width": 640, "height": 420, "showOverhangs": true]
+            ]
+        ])
+        let callRes = MCPProtocolRouter.handleJSONRPC(body: callReq, host: host)
+        let callJSON = try JSONSerialization.jsonObject(with: callRes.responseData!) as! [String: Any]
+        let result = callJSON["result"] as! [String: Any]
+        XCTAssertEqual(result["isError"] as? Bool, false)
+        let content = result["content"] as! [[String: Any]]
+        XCTAssertEqual(content.count, 2)
+        XCTAssertEqual(content[0]["type"] as? String, "image")
+        XCTAssertEqual(content[0]["mimeType"] as? String, "image/png")
+        let decodedPNG = Data(base64Encoded: content[0]["data"] as! String)
+        XCTAssertEqual(decodedPNG?.prefix(4), Data([0x89, 0x50, 0x4E, 0x47]))
+        XCTAssertTrue((content[1]["text"] as? String)?.contains("\"view\":\"iso_back\"") == true)
     }
 }

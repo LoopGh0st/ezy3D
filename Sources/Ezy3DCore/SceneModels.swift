@@ -370,6 +370,9 @@ public enum TextStampMode: String, Codable, CaseIterable, Identifiable, Sendable
 public struct Text3DSpec: Codable, Equatable, Hashable, Sendable {
     public var text: String
     public var fontStyle: TextFontStyle
+    /// Optional installed macOS font family or PostScript name (e.g. "Geeza Pro", "Damascus", "Diwan Thuluth", "Avenir Next", "Snell Roundhand").
+    /// When `nil` or empty, falls back cleanly to `fontStyle`.
+    public var customFontName: String?
     /// Cap height of letters in millimeters.
     public var sizeMM: Double
     /// Extrusion thickness (Z height) of the letters in millimeters.
@@ -379,9 +382,17 @@ public struct Text3DSpec: Codable, Equatable, Hashable, Sendable {
     public var backingThicknessMM: Double
     public var backingPaddingMM: Double
 
+    public var effectiveFontDisplayName: String {
+        if let custom = customFontName?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            return SystemFontCatalog.shared.displayName(for: custom)
+        }
+        return fontStyle.displayName
+    }
+
     public init(
         text: String = "ezy3D",
         fontStyle: TextFontStyle = .boldSans,
+        customFontName: String? = nil,
         sizeMM: Double = 14.0,
         heightMM: Double = 4.0,
         hasBackingPlate: Bool = true,
@@ -390,6 +401,8 @@ public struct Text3DSpec: Codable, Equatable, Hashable, Sendable {
     ) {
         self.text = text
         self.fontStyle = fontStyle
+        let cleaned = customFontName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.customFontName = (cleaned?.isEmpty == false) ? cleaned : nil
         self.sizeMM = sizeMM
         self.heightMM = heightMM
         self.hasBackingPlate = hasBackingPlate
@@ -402,6 +415,8 @@ public struct TextAttachment: Codable, Equatable, Hashable, Identifiable, Sendab
     public var id: UUID
     public var text: String
     public var fontStyle: TextFontStyle
+    /// Optional installed macOS font family or PostScript name (Arabic, English, or any Font Book font).
+    public var customFontName: String?
     public var mode: TextStampMode
     public var sizeMM: Double
     public var depthMM: Double
@@ -409,10 +424,18 @@ public struct TextAttachment: Codable, Equatable, Hashable, Identifiable, Sendab
     public var surfacePoint: SIMD3<Double>
     public var surfaceNormal: SIMD3<Double>
 
+    public var effectiveFontDisplayName: String {
+        if let custom = customFontName?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            return SystemFontCatalog.shared.displayName(for: custom)
+        }
+        return fontStyle.displayName
+    }
+
     public init(
         id: UUID = UUID(),
         text: String = "ezy3D",
         fontStyle: TextFontStyle = .boldSans,
+        customFontName: String? = nil,
         mode: TextStampMode = .emboss,
         sizeMM: Double = 10.0,
         depthMM: Double = 1.6,
@@ -423,6 +446,8 @@ public struct TextAttachment: Codable, Equatable, Hashable, Identifiable, Sendab
         self.id = id
         self.text = text
         self.fontStyle = fontStyle
+        let cleaned = customFontName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.customFontName = (cleaned?.isEmpty == false) ? cleaned : nil
         self.mode = mode
         self.sizeMM = sizeMM
         self.depthMM = depthMM

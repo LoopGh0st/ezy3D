@@ -25,6 +25,31 @@ public struct MCPActivityEntry: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct MCPRenderResult: Sendable {
+    public var pngData: Data
+    public var width: Int
+    public var height: Int
+    public var view: String
+    public var savedPath: String?
+    public var partCount: Int
+
+    public init(
+        pngData: Data,
+        width: Int,
+        height: Int,
+        view: String,
+        savedPath: String? = nil,
+        partCount: Int
+    ) {
+        self.pngData = pngData
+        self.width = width
+        self.height = height
+        self.view = view
+        self.savedPath = savedPath
+        self.partCount = partCount
+    }
+}
+
 // MARK: - Host Bridge Protocol (implemented on @MainActor by StudioViewModel or headless test host)
 
 @MainActor
@@ -42,6 +67,7 @@ public protocol MCPCADHost: AnyObject {
     func mcpRedo() -> Bool
     func mcpClearScene() -> String
     func mcpSetCameraPreset(_ presetName: String) -> String
+    func mcpRenderScreenshot(view: String, width: Int, height: Int, showOverhangs: Bool?, savePath: String?) throws -> MCPRenderResult
     func mcpRecordActivity(method: String, summary: String, isError: Bool)
 }
 
@@ -49,13 +75,17 @@ public extension MCPCADHost {
     func mcpAnalyzeSmartSupportsJSON(overhangAngleDeg: Double, maxBridgeSpanMM: Double) -> String {
         "{\"error\":\"Smart supports analysis unavailable on this host\"}"
     }
+
+    func mcpRenderScreenshot(view: String, width: Int, height: Int, showOverhangs: Bool?, savePath: String?) throws -> MCPRenderResult {
+        throw NSError(domain: "ezy3D.MCP", code: 501, userInfo: [NSLocalizedDescriptionKey: "Offscreen viewport rendering is unavailable on this headless host."])
+    }
 }
 
 // MARK: - MCP JSON-RPC 2.0 Router (Streamable HTTP 2025-03-26 + 2024-11-05 Compatible)
 
 public enum MCPProtocolRouter {
     public static let serverName = "ezy3d"
-    public static let serverVersion = "1.8.2"
+    public static let serverVersion = "1.8.3"
     public static let latestProtocolVersion = "2025-03-26"
 
     public struct RouteResult: Sendable {
@@ -136,6 +166,7 @@ public enum MCPProtocolRouter {
                 Coordinate system: millimeters (mm), Z-up, print bed lies at Z = 0 centered at (0,0,0), +X right, +Y back, +Z up.
                 Call `get_scene` first to inspect existing parts, dimensions, holes, and print bed.
                 Use `add_shape`, `modify_part`, `add_hole`, `hollow_and_lid`, or `apply_cad_actions` to build and edit models live—every change renders immediately in the user's 3D viewport and is undoable with ⌘Z.
+                Use `screenshot` anytime to visually inspect the live 3D render from any angle (`iso`, `iso_back`, `front`, `back`, `left`, `right`, `top`, `bottom`, or `current`, optionally with `showOverhangs: true`).
                 """
             ])
 
@@ -420,6 +451,70 @@ public enum MCPProtocolRouter {
             host.mcpRecordActivity(method: "set_camera", summary: msg, isError: false)
             return ok(msg)
 
+        case "screenshot":
+            let viewName = ((arguments["view"] as? String) ?? "iso").lowercased()
+            let rawW = (arguments["width"] as? NSNumber)?.intValue ?? 640
+            let rawH = (arguments["height"] as? NSNumber)?.intValue ?? 420
+            let w = max(240, min(1280, rawW))
+            let h = max(180, min(960, rawH))
+            let showOverhangs: Bool? = {
+                if let num = arguments["showOverhangs"] as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() {
+                    return num.boolValue
+                }
+                return arguments["showOverhangs"] as? Bool
+            }()
+            let savePath = (arguments["savePath"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanSavePath = (savePath?.isEmpty == false) ? savePath : nil
+            do {
+                let rendered = try host.mcpRenderScreenshot(
+                    view: viewName,
+                    width: w,
+                    height: h,
+                    showOverhangs: showOverhangs,
+                    savePath: cleanSavePath
+                )
+                var meta: [String: Any] = [
+                    "view": rendered.view,
+                    "width": rendered.width,
+                    "height": rendered.height,
+                    "bytes": rendered.pngData.count,
+                    "partCount": rendered.partCount,
+                    "renderer": "metal-msaa4x"
+                ]
+                if let sp = rendered.savedPath {
+                    meta["savedPath"] = sp
+                }
+                let metaText: String
+                if let d = try? JSONSerialization.data(withJSONObject: meta, options: [.sortedKeys]),
+                   let s = String(data: d, encoding: .utf8) {
+                    metaText = s
+                } else {
+                    metaText = "Rendered \(rendered.view) (\(rendered.width)×\(rendered.height))"
+                }
+                host.mcpRecordActivity(
+                    method: "screenshot",
+                    summary: "Rendered \(rendered.view) view (\(rendered.width)×\(rendered.height) PNG)",
+                    isError: false
+                )
+                return [
+                    "content": [
+                        [
+                            "type": "image",
+                            "data": rendered.pngData.base64EncodedString(),
+                            "mimeType": "image/png"
+                        ],
+                        [
+                            "type": "text",
+                            "text": metaText
+                        ]
+                    ],
+                    "isError": false
+                ]
+            } catch {
+                host.mcpRecordActivity(method: "screenshot", summary: error.localizedDescription, isError: true)
+                return fail(error.localizedDescription)
+            }
+
         default:
             return fail("Unknown tool: \(name)")
         }
@@ -517,8 +612,8 @@ public enum MCPProtocolRouter {
                 - `set_bevel` (target, enabled, sizeMM, applyTop, applyBottom)
                 - `set_thread` (target, enabled, pitch, depth, region: full|top|bottom, leftHanded)
                 - `add_honeycomb` (target, face, cellSizeMM, wallThicknessMM, outerBorderMM, isThrough, depthMM, rotationDeg)
-                - `add_text` (target, text, face, mode: emboss|engrave|cutThrough, fontStyle: boldSans|rounded|serif|mono, sizeMM, depthMM, offsetU, offsetV)
-                - `add_standalone_text` (text, name, fontStyle, sizeMM, heightMM, hasBackingPlate, backingThicknessMM, color, position)
+                - `add_text` (target, text, face, mode: emboss|engrave|cutThrough, fontStyle: boldSans|rounded|serif|mono, fontName: optional Arabic/English macOS font family, sizeMM, depthMM, offsetU, offsetV)
+                - `add_standalone_text` (text, name, fontStyle, fontName: optional Arabic/English macOS font family, sizeMM, heightMM, hasBackingPlate, backingThicknessMM, color, position)
                 - `pattern_part` (target, kind: linear|circular, countX, countY, spacingXMM, spacingYMM, count, radiusMM, rotateCopies)
                 - `pattern_hole` (target, partTarget, kind: linear|circular, countU, countV, spacingUMM, spacingVMM, count, radiusMM)
                 - `boolean_op` (op: union|subtract, targets: [name1, name2], newName)
@@ -833,6 +928,24 @@ public enum MCPProtocolRouter {
                     "type": "object",
                     "properties": [
                         "preset": ["type": "string", "enum": ["frame", "iso", "top", "front", "back", "left", "right"]]
+                    ]
+                ]
+            ],
+            [
+                "name": "screenshot",
+                "description": "Render the live ezy3D Metal 3D viewport offscreen and return a crisp PNG image so the AI can visually inspect the object from any angle without moving the user's camera.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "view": [
+                            "type": "string",
+                            "enum": ["iso", "iso_back", "front", "back", "left", "right", "top", "bottom", "current"],
+                            "description": "Camera angle to render (default 'iso', tightly auto-framed on all parts; 'current' matches the user's live camera; 'bottom' looks through the transparent underside bed)."
+                        ],
+                        "width": ["type": "integer", "description": "Image width in pixels (240..1280, default 640)"],
+                        "height": ["type": "integer", "description": "Image height in pixels (180..960, default 420)"],
+                        "showOverhangs": ["type": "boolean", "description": "Optional: highlight steep overhangs in orange/red in this render only."],
+                        "savePath": ["type": "string", "description": "Optional absolute file path to also save the rendered PNG on disk."]
                     ]
                 ]
             ],

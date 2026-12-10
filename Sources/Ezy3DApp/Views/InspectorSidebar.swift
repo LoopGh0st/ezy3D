@@ -760,12 +760,26 @@ struct InspectorSidebar: View {
                 .textFieldStyle(.roundedBorder)
                 .id("standalone-text-\(nodeID.uuidString)")
 
-                // Clean full-width font pills (never clip or truncate in the 268pt Inspector!)
+                FontPickerButton(
+                    fontStyle: textSpec.fontStyle,
+                    customFontName: textSpec.customFontName,
+                    sampleText: textSpec.text
+                ) { style, custom in
+                    viewModel.updateStandaloneText(nodeID: nodeID) {
+                        $0.fontStyle = style
+                        $0.customFontName = custom
+                    }
+                }
+
+                // Clean full-width quick font pills (never clip or truncate in the 268pt Inspector!)
                 HStack(spacing: 4) {
                     ForEach(TextFontStyle.allCases) { f in
-                        let active = textSpec.fontStyle == f
+                        let active = (textSpec.customFontName == nil && textSpec.fontStyle == f)
                         Button(f.displayName) {
-                            viewModel.updateStandaloneText(nodeID: nodeID) { $0.fontStyle = f }
+                            viewModel.updateStandaloneText(nodeID: nodeID) {
+                                $0.fontStyle = f
+                                $0.customFontName = nil
+                            }
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 10.5, weight: .semibold))
@@ -1614,11 +1628,25 @@ struct InspectorSidebar: View {
                             }
                         }
 
+                        FontPickerButton(
+                            fontStyle: stamp.fontStyle,
+                            customFontName: stamp.customFontName,
+                            sampleText: stamp.text
+                        ) { style, custom in
+                            viewModel.updateTextAttachment(partID: ownerID, textID: stamp.id) {
+                                $0.fontStyle = style
+                                $0.customFontName = custom
+                            }
+                        }
+
                         HStack(spacing: 4) {
                             ForEach(TextFontStyle.allCases) { f in
-                                let active = stamp.fontStyle == f
+                                let active = (stamp.customFontName == nil && stamp.fontStyle == f)
                                 Button(f.displayName) {
-                                    viewModel.updateTextAttachment(partID: ownerID, textID: stamp.id) { $0.fontStyle = f }
+                                    viewModel.updateTextAttachment(partID: ownerID, textID: stamp.id) {
+                                        $0.fontStyle = f
+                                        $0.customFontName = nil
+                                    }
                                 }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 10, weight: .semibold))
@@ -3581,11 +3609,25 @@ private struct MergedSubPartCard: View {
             .textFieldStyle(.roundedBorder)
             .id("merged-text-\(nodeID.uuidString)")
 
+            FontPickerButton(
+                fontStyle: textSpec.fontStyle,
+                customFontName: textSpec.customFontName,
+                sampleText: textSpec.text
+            ) { style, custom in
+                viewModel.updateStandaloneText(nodeID: nodeID) {
+                    $0.fontStyle = style
+                    $0.customFontName = custom
+                }
+            }
+
             HStack(spacing: 4) {
                 ForEach(TextFontStyle.allCases) { f in
-                    let active = textSpec.fontStyle == f
+                    let active = (textSpec.customFontName == nil && textSpec.fontStyle == f)
                     Button(f.displayName) {
-                        viewModel.updateStandaloneText(nodeID: nodeID) { $0.fontStyle = f }
+                        viewModel.updateStandaloneText(nodeID: nodeID) {
+                            $0.fontStyle = f
+                            $0.customFontName = nil
+                        }
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 10, weight: .semibold))
